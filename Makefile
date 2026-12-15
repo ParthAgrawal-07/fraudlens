@@ -13,7 +13,7 @@ DATA_DIR ?= $(or $(FRAUDLENS_DATA_DIR),data)
 FIXTURE_DATA_DIR ?= build/fixture-data
 export FRAUDLENS_DATA_DIR := $(DATA_DIR)
 
-.PHONY: help install fmt lint typecheck arch test test-slow check docs-check data data-fixture splits eda eval-dummy train-lr mlflow-ui clean
+.PHONY: help install fmt lint typecheck arch test test-slow check docs-check data data-fixture splits eda eval-dummy features train-lr mlflow-ui clean
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-14s %s\n", $$1, $$2}'
@@ -65,7 +65,10 @@ eda: ## Write docs/eda.md and docs/img/*.png from DATA_DIR (run after make data)
 eval-dummy: ## Random-score model through the evaluation harness (the floor to beat)
 	$(RUN) python -m fraudlens.training.eval_dummy
 
-train-lr: ## Logistic regression baseline: fit on train, evaluate on val, log + comparison row
+features: ## Point-in-time features over silver -> DATA_DIR/gold/features_{train,val,test}.parquet
+	$(RUN) python -m fraudlens.training.features
+
+train-lr: ## Logistic regression baseline (run make features first): fit on train, evaluate on val, log + comparison row
 	$(RUN) python -m fraudlens.training.baseline_lr
 
 mlflow-ui: ## Browse local MLflow runs at http://127.0.0.1:5000
