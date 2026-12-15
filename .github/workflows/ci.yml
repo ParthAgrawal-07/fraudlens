@@ -72,6 +72,10 @@ jobs:
         run: make features DATA_DIR=build/fixture-data
       - name: make sequences on the fixture
         run: make sequences DATA_DIR=build/fixture-data
+      - name: make train-transformer and train-gru on the fixture (CPU, 1 epoch, 1 seed)
+        run: |
+          make train-transformer SEEDS=42 EPOCHS=1 DEVICE=cpu DATA_DIR=build/fixture-data FRAUDLENS_REPORTS_DIR=build/reports FRAUDLENS_CHECKPOINT_DIR=build/checkpoints
+          make train-gru SEEDS=42 EPOCHS=1 DEVICE=cpu DATA_DIR=build/fixture-data FRAUDLENS_REPORTS_DIR=build/reports FRAUDLENS_CHECKPOINT_DIR=build/checkpoints
       - name: make train-lr on the fixture
         run: make train-lr DATA_DIR=build/fixture-data FRAUDLENS_REPORTS_DIR=build/reports
       - name: make train-lgbm on the fixture (3 trials)
