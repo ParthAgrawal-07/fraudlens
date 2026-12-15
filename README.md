@@ -15,9 +15,22 @@ Requires [uv](https://docs.astral.sh/uv/) and GNU make. uv installs Python 3.12 
 ```bash
 make install      # virtualenv from uv.lock + pre-commit hooks
 make check        # ruff, mypy --strict, import rules, pytest
+make data-fixture   # run the data pipeline on 2,000 synthetic rows (no download)
 make mlflow-ui    # browse local experiment runs
 make help         # every target
 ```
+
+## Data
+
+FraudLens uses the [IEEE-CIS Fraud Detection](https://www.kaggle.com/competitions/ieee-fraud-detection)
+competition data. To download it you need, once:
+
+1. A Kaggle account, and the competition's rules accepted on its Rules tab.
+2. An API token: Kaggle > Settings > API > Create New Token, saved as `~/.kaggle/kaggle.json`
+   (`chmod 600 ~/.kaggle/kaggle.json`). Never commit it or paste it anywhere.
+
+Then `make data` downloads, validates and writes `data/bronze`, `data/silver` and
+`data/VERSION`. See [the data pipeline](docs/architecture/data-pipeline.md).
 
 ## Layout (hexagonal)
 
@@ -41,7 +54,7 @@ data/              downloaded and derived data (git-ignored)
 
 - [CLAUDE.md](CLAUDE.md): the rules every change follows
 - [Requirements](docs/requirements.md): functional and non-functional targets, each with a story
-- [Architecture overview](docs/architecture/overview.md) and [ADRs](docs/adr)
+- [Architecture overview](docs/architecture/overview.md), [data pipeline](docs/architecture/data-pipeline.md) and [ADRs](docs/adr)
 - [Stand-up log](docs/standup.md)
 
 ## License
