@@ -122,7 +122,7 @@ def booster_params(
     return {**base, **params}
 
 
-def _dataset(
+def make_dataset(
     frame: pl.DataFrame, schema: FeatureSchema, reference: lgb.Dataset | None = None
 ) -> lgb.Dataset:
     return lgb.Dataset(
@@ -151,8 +151,8 @@ def cross_validate(
         y_train, y_val = labels(fold.train), labels(fold.val)
         if sum(y_train) == 0 or sum(y_val) == 0:
             continue
-        train_set = _dataset(fold.train, schema)
-        val_set = _dataset(fold.val, schema, reference=train_set)
+        train_set = make_dataset(fold.train, schema)
+        val_set = make_dataset(fold.val, schema, reference=train_set)
         booster = lgb.train(
             booster_params(searched, y_train, base),
             train_set,
@@ -240,7 +240,9 @@ def fit_final(
     """Refit the best parameters on the whole training split, no early stopping."""
     y = labels(train)
     params = booster_params(tuning.best_params, y, base_params(settings.seed, config.num_threads))
-    booster = lgb.train(params, _dataset(train, schema), num_boost_round=max(tuning.best_rounds, 1))
+    booster = lgb.train(
+        params, make_dataset(train, schema), num_boost_round=max(tuning.best_rounds, 1)
+    )
     return LightgbmModel(booster, schema)
 
 
