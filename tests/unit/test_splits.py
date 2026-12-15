@@ -3,7 +3,7 @@ from itertools import pairwise
 
 import polars as pl
 import pytest
-from hypothesis import given, settings
+from hypothesis import assume, given, settings
 from hypothesis import strategies as st
 
 from fraudlens.core.leakage import check_split
@@ -83,6 +83,10 @@ def test_splits_are_disjoint_ordered_and_respect_the_gap(
 ) -> None:
     frame = _frame(offsets)
     gap = timedelta(hours=gap_hours)
+    span_hours = max(offsets) - min(offsets)
+    # settings where a gap would swallow a whole window are rejected (tested separately)
+    assume(span_hours * val_frac > gap_hours + 1)
+    assume(span_hours * (1 - train_frac - val_frac) > gap_hours + 1)
     split = time_split(frame, train_frac, val_frac, gap)
     check_split(split)  # raises LeakageError on any overlap or gap violation
     total = split.train.height + split.val.height + split.test.height
