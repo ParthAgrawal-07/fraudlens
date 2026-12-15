@@ -70,3 +70,19 @@ def gold_data_dir(tmp_path_factory: pytest.TempPathFactory, raw_ieee_dir: Path) 
         layout.silver_transactions, layout, time_split(pl.read_parquet(layout.silver_transactions))
     )
     return layout.root
+
+
+@pytest.fixture(scope="session")
+def features_data_dir(tmp_path_factory: pytest.TempPathFactory, gold_data_dir: Path) -> Path:
+    """A copy of ``gold_data_dir`` after ``make features``: gold/features_*.parquet exist.
+    Shared by the session: tests must treat it as read-only."""
+    import shutil  # noqa: PLC0415
+
+    from fraudlens.config import Settings  # noqa: PLC0415
+    from fraudlens.core.features import FeatureConfig  # noqa: PLC0415
+    from fraudlens.training import features  # noqa: PLC0415
+
+    root = tmp_path_factory.mktemp("features") / "data"
+    shutil.copytree(gold_data_dir, root)
+    features.run(Settings(data_dir=root), FeatureConfig(), use_mlflow=False)
+    return root
