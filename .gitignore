@@ -232,3 +232,4 @@ mlartifacts/
 *.onnx
 build/
 .hypothesis/
+node_modules/

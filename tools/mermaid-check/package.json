@@ -1,0 +1,13 @@
+{
+  "name": "fraudlens-mermaid-check",
+  "private": true,
+  "type": "module",
+  "description": "Parses every Mermaid block in the repo's Markdown so broken diagrams fail CI",
+  "scripts": {
+    "check": "node check.mjs ../.."
+  },
+  "dependencies": {
+    "jsdom": "^26.1.0",
+    "mermaid": "^11.12.0"
+  }
+}

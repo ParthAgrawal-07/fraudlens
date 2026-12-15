@@ -34,3 +34,17 @@ jobs:
         run: make check
       - name: pre-commit hooks on every file
         run: uv run pre-commit run --all-files --show-diff-on-failure
+
+  docs:
+    name: docs (Mermaid diagrams parse)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: tools/mermaid-check/package-lock.json
+      - name: make docs-check
+        run: make docs-check
