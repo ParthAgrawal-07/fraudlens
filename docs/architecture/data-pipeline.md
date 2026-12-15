@@ -108,3 +108,34 @@ make data DATASET=paysim          # fallback dataset
 make data-fixture                 # synthetic, no network; writes build/fixture-data
 uv run python -m fraudlens.training.data --force-download   # download again
 ```
+
+## Splits (FL-4)
+
+`make splits` reads silver and writes `gold/train.parquet`, `gold/val.parquet`,
+`gold/test.parquet` and `gold/manifest.json`. Fractions are of the timeline; rows inside a
+gap are in no split. Decisions: [ADR-0003](../adr/0003-time-based-splits.md).
+
+```mermaid
+gantt
+    title 182-day timeline, 70/15/15 with 7-day gaps
+    dateFormat  YYYY-MM-DD
+    axisFormat  %b
+    section Splits
+    train (70%)            :a1, 2017-12-01, 127d
+    gap                    :crit, g1, after a1, 7d
+    validation             :a2, after g1, 20d
+    gap                    :crit, g2, after a2, 7d
+    test                   :a3, after g2, 21d
+    section Tuning folds (train only)
+    fold 0 train           :f0, 2017-12-01, 25d
+    fold 0 val             :v0, after f0, 25d
+```
+
+```mermaid
+flowchart LR
+    S[silver/transactions.parquet] --> T[time_split<br/>train/val/test windows]
+    T --> C{check_split<br/>disjoint, ordered, gap}
+    C -->|LeakageError| X[stop, nothing written]
+    C -->|pass| G[gold/*.parquet + manifest.json]
+    G --> CV[rolling_cv_folds on train<br/>for tuning in FL-6+]
+```

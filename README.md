@@ -30,7 +30,8 @@ competition data. To download it you need, once:
    (`chmod 600 ~/.kaggle/kaggle.json`). Never commit it or paste it anywhere.
 
 Then `make data` downloads, validates and writes `data/bronze`, `data/silver` and
-`data/VERSION`. See [the data pipeline](docs/architecture/data-pipeline.md).
+`data/VERSION`; `make splits` writes the time-based `data/gold` splits; `make eda` writes
+[docs/eda.md](docs/eda.md) and its charts. See [the data pipeline](docs/architecture/data-pipeline.md).
 
 ## Layout (hexagonal)
 
