@@ -44,6 +44,9 @@ until Sprint 4.
 - `make features`: point-in-time features (card history over 1 h / 24 h / 7 d, amount
   z-score, time since last, smoothed device and product fraud rates, new device and
   address) written next to each split. See [features](docs/architecture/features.md).
+- `make sequences`: each transaction with the same user's previous `MAX_LEN` (default 32)
+  strictly earlier transactions, as memory-mapped arrays under `gold/sequences/` with a
+  PyTorch `Dataset`. See [ADR-0007](docs/adr/0007-sequence-dataset.md).
 - `make train-lr`: logistic regression baseline (imputation, scaling, one-hot, balanced
   class weights).
 - `make train-lgbm`: LightGBM tuned with Optuna (`N_TRIALS`, default 50) on rolling time
