@@ -25,12 +25,13 @@ from fraudlens.adapters.sklearn_model import SklearnModel, to_pandas
 from fraudlens.config import Settings
 from fraudlens.core.evaluation import EvalResult
 from fraudlens.core.layout import DataLayout
-from fraudlens.core.model_inputs import ModelInputs, select_inputs
+from fraudlens.core.model_inputs import ModelInputs
 from fraudlens.training.model_run import (
     RunRecord,
     evaluate_scores,
     labels,
     load_split,
+    model_inputs_for,
     record_run,
 )
 
@@ -88,7 +89,7 @@ def run(
     config = config or LrConfig()
     layout = DataLayout(settings.data_dir)
     train, val = load_split(layout, "train"), load_split(layout, "val")
-    inputs = select_inputs(train.columns)
+    inputs = model_inputs_for(train)
     pipeline = build_pipeline(inputs, config, settings.seed)
     pipeline.fit(to_pandas(train, inputs), labels(train))
     model = SklearnModel(pipeline, inputs)

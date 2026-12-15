@@ -18,8 +18,9 @@ from fraudlens.adapters.mlflow_sink import MlflowMetricsSink
 from fraudlens.bootstrap import build_metrics_sink
 from fraudlens.config import Settings
 from fraudlens.core.evaluation import CostMatrix, EvalResult, FloatArray, evaluate
+from fraudlens.core.features import feature_names
 from fraudlens.core.layout import DataLayout
-from fraudlens.core.model_inputs import ModelInputs, add_row_features
+from fraudlens.core.model_inputs import ModelInputs, add_row_features, select_inputs
 from fraudlens.training.provenance import run_tags
 from fraudlens.training.reporting import append_comparison_row, calibration_json, log_evaluation
 
@@ -36,6 +37,12 @@ def split_path(layout: DataLayout, name: str) -> str:
 def load_split(layout: DataLayout, name: str) -> pl.DataFrame:
     """One split with the row-local model columns added."""
     return add_row_features(pl.read_parquet(split_path(layout, name)))
+
+
+def model_inputs_for(frame: pl.DataFrame) -> ModelInputs:
+    """Base columns plus every point-in-time feature that ``make features`` added."""
+    engineered = [name for name in feature_names() if name in frame.columns]
+    return select_inputs(frame.columns, extra_numeric=engineered)
 
 
 def evaluate_scores(frame: pl.DataFrame, scores: FloatArray, settings: Settings) -> EvalResult:
