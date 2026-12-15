@@ -29,6 +29,7 @@ dev = [
     "pytest>=8.4",
     "pytest-cov>=6.0",
     "ruff>=0.14",
+    "scikit-learn>=1.10.0",
 ]
 
 [build-system]
