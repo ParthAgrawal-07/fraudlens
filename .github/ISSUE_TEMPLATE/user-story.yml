@@ -1,0 +1,59 @@
+name: User story
+description: A backlog story from the FraudLens Scrum playbook
+title: "FL-N: "
+labels: ["story"]
+body:
+  - type: textarea
+    id: story
+    attributes:
+      label: User story
+      description: "As a <role>, I want <capability>, so <benefit>."
+    validations:
+      required: true
+  - type: dropdown
+    id: epic
+    attributes:
+      label: Epic
+      options:
+        - Foundation
+        - Data
+        - Evaluation
+        - Classical ML
+        - Features
+        - Deep learning
+        - Production model
+        - Serving
+        - Monitoring
+        - Delivery
+        - v2
+    validations:
+      required: true
+  - type: dropdown
+    id: points
+    attributes:
+      label: Points
+      options: ["1", "2", "3", "5", "8"]
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: One measurable, checkable item per line.
+      value: |
+        - [ ]
+    validations:
+      required: true
+  - type: textarea
+    id: tasks
+    attributes:
+      label: Tasks
+      description: The steps from the story prompt.
+  - type: textarea
+    id: dod
+    attributes:
+      label: Definition of done
+      value: >-
+        Acceptance criteria met; tests added and passing; `make check` green in CI;
+        ADR written if a design choice was made; metrics logged to MLflow for any
+        training story; docs updated; PR reviewed and merged.
