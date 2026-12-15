@@ -1,0 +1,6 @@
+# Model comparison
+
+One row per evaluated model, appended by `fraudlens.training.reporting`. Metrics are on the test split unless the model name says otherwise. Recall and precision are at the threshold that keeps the false positive rate at or under 1%; savings use the cost matrix in ADR-0004. Compare rows only when the data version matches.
+
+| Model | Data version | PR-AUC | ROC-AUC | Recall @1% FPR | Precision there | Savings | Savings share | Brier | Run |
+|---|---|---|---|---|---|---|---|---|---|
