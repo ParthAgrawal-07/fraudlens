@@ -46,6 +46,10 @@ until Sprint 4.
   address) written next to each split. See [features](docs/architecture/features.md).
 - `make train-lr`: logistic regression baseline (imputation, scaling, one-hot, balanced
   class weights).
+- `make train-lgbm`: LightGBM tuned with Optuna (`N_TRIALS`, default 50) on rolling time
+  folds of the train split, optimising PR-AUC with early stopping; refitted on train,
+  evaluated on validation and registered in MLflow as `fraudlens-lgbm`. See
+  [ADR-0006](docs/adr/0006-gradient-boosting-and-tuning.md).
 
 ## Layout (hexagonal)
 
