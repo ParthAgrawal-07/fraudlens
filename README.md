@@ -37,6 +37,13 @@ data/              downloaded and derived data (git-ignored)
 
 `make arch` fails the build if `core` imports FastAPI, Redis, MLflow, ONNX Runtime or any outer layer.
 
+## Docs
+
+- [CLAUDE.md](CLAUDE.md): the rules every change follows
+- [Requirements](docs/requirements.md): functional and non-functional targets, each with a story
+- [Architecture overview](docs/architecture/overview.md) and [ADRs](docs/adr)
+- [Stand-up log](docs/standup.md)
+
 ## License
 
 MIT. The datasets are not redistributed; `make data` downloads them under their own terms.
