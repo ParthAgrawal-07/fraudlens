@@ -39,7 +39,7 @@ arch: ## Enforce the hexagonal dependency rules
 test: ## Fast unit tests (slow tests excluded)
 	$(RUN) pytest --cov --cov-report=term
 
-test-slow: ## Only the slow tests (training, load)
+test-slow: ## Only the slow tests (training, load, behaviour tests on the registered model)
 	$(RUN) pytest -m slow
 
 check: lint typecheck arch test ## Everything CI runs on a pull request

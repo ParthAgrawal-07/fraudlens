@@ -54,6 +54,9 @@ until Sprint 4.
   and a feature-selection check for the registered model, written to
   [docs/shap.md](docs/shap.md). Per transaction, `core/explain.py` returns the top three
   reasons in plain words.
+- Behavioural tests in `tests/model/` (invariance and directional) run in CI on a fixture
+  model and with `make test-slow` on the registered model. See the
+  [model card](docs/model_card.md).
 
 ## Layout (hexagonal)
 
