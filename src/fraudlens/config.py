@@ -23,3 +23,5 @@ class Settings(BaseSettings):
     mlflow_artifact_root: Path = Path("mlruns/artifacts")
     experiment_name: str = "fraudlens"
     seed: int = Field(default=42, ge=0)
+    target_fpr: float = Field(default=0.01, gt=0, lt=1)
+    false_alarm_cost: float = Field(default=5.0, ge=0)
