@@ -221,3 +221,14 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# --- FraudLens ---
+# Raw and derived data are downloaded or rebuilt by make targets and never committed
+# (the Kaggle licences forbid redistribution, and the files are large).
+data/*
+!data/.gitkeep
+mlruns/
+mlartifacts/
+*.onnx
+build/
+.hypothesis/

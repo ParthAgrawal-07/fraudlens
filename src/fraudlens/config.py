@@ -1,0 +1,25 @@
+"""Configuration from the environment (prefix ``FRAUDLENS_``) or a local ``.env`` file.
+
+Secrets are never fields here. The Kaggle client reads its own credentials from
+``~/.kaggle/kaggle.json`` or ``KAGGLE_USERNAME``/``KAGGLE_KEY``; FraudLens never sees them.
+"""
+
+from pathlib import Path
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """Runtime settings. Every field can be overridden with ``FRAUDLENS_<NAME>``."""
+
+    model_config = SettingsConfigDict(
+        env_prefix="FRAUDLENS_", env_file=".env", env_file_encoding="utf-8", extra="ignore"
+    )
+
+    data_dir: Path = Path("data")
+    reports_dir: Path = Path("reports")
+    mlflow_tracking_uri: str = "sqlite:///mlruns/mlflow.db"
+    mlflow_artifact_root: Path = Path("mlruns/artifacts")
+    experiment_name: str = "fraudlens"
+    seed: int = Field(default=42, ge=0)

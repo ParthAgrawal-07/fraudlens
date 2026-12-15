@@ -1,0 +1,132 @@
+[project]
+name = "fraudlens"
+version = "0.1.0"
+description = "Real-time fraud scoring with point-in-time features, LightGBM and a from-scratch Temporal Transformer"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Parth Agrawal" }]
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "mlflow>=3.18",
+    "numpy>=2.2",
+    "pandera[polars]>=0.36",
+    "polars>=2.2",
+    "pyarrow>=20",
+    "pydantic>=2.10",
+    "pydantic-settings>=2.10",
+]
+
+[dependency-groups]
+dev = [
+    "hypothesis>=6.120",
+    "import-linter>=2.3",
+    "mypy>=1.18",
+    "pre-commit>=4.0",
+    "pre-commit-hooks>=5.0",
+    "pytest>=8.4",
+    "pytest-cov>=6.0",
+    "ruff>=0.14",
+]
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/fraudlens"]
+
+[tool.uv]
+default-groups = ["dev"]
+
+# ---------------------------------------------------------------- ruff
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "."]
+
+[tool.ruff.lint]
+select = [
+    "E", "W", "F", "I", "B", "UP", "SIM", "C4", "RUF", "N", "PT", "PL", "PERF", "TID", "ARG", "S", "DTZ", "PTH", "RET",
+]
+ignore = [
+    "PLR0913",  # explicit keyword arguments are clearer than config objects for small functions
+    "PLR2004",  # magic values are fine in tests and metric definitions
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S108", "PLR2004", "ARG001"]
+"scripts/**" = ["T201"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["fraudlens", "tests"]
+
+[tool.ruff.lint.flake8-tidy-imports]
+ban-relative-imports = "all"
+
+# ---------------------------------------------------------------- mypy
+[tool.mypy]
+python_version = "3.12"
+files = ["src"]
+strict = true
+warn_unreachable = true
+enable_error_code = ["ignore-without-code", "redundant-expr", "truthy-bool"]
+plugins = ["pydantic.mypy"]
+
+[[tool.mypy.overrides]]
+module = ["mlflow", "mlflow.*", "kagglehub", "kagglehub.*"]
+ignore_missing_imports = true
+
+# ---------------------------------------------------------------- pytest
+[tool.pytest.ini_options]
+minversion = "8.0"
+testpaths = ["tests"]
+addopts = [
+    "-ra",
+    "--strict-markers",
+    "--strict-config",
+    "-m", "not slow",
+]
+markers = [
+    "slow: training or load tests; run nightly or manually with `make test-slow`",
+]
+filterwarnings = [
+    "error::DeprecationWarning:fraudlens.*",
+    "ignore::DeprecationWarning:mlflow.*",
+    "ignore:The ``noload`` loader strategy:DeprecationWarning",
+]
+
+[tool.coverage.run]
+source = ["fraudlens"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+exclude_also = ["if TYPE_CHECKING:", "raise NotImplementedError", "\\.\\.\\."]
+
+# ---------------------------------------------------------------- import-linter
+[tool.importlinter]
+root_package = "fraudlens"
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "Core is framework-free (no FastAPI, Redis, MLflow or ONNX Runtime)"
+type = "forbidden"
+source_modules = ["fraudlens.core"]
+forbidden_modules = ["fastapi", "redis", "mlflow", "onnxruntime", "kagglehub", "matplotlib"]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "Core does not depend on outer layers"
+type = "forbidden"
+source_modules = ["fraudlens.core"]
+forbidden_modules = [
+    "fraudlens.adapters", "fraudlens.api", "fraudlens.training", "fraudlens.bootstrap",
+]
+
+[[tool.importlinter.contracts]]
+name = "Adapters do not depend on driving layers"
+type = "forbidden"
+source_modules = ["fraudlens.adapters"]
+forbidden_modules = ["fraudlens.api", "fraudlens.training", "fraudlens.bootstrap"]
