@@ -66,5 +66,7 @@ jobs:
         run: make data-fixture
       - name: make splits on the fixture
         run: make splits DATA_DIR=build/fixture-data
+      - name: make eval-dummy on the fixture
+        run: make eval-dummy DATA_DIR=build/fixture-data FRAUDLENS_REPORTS_DIR=build/reports
       - name: EDA report renders on the fixture
         run: uv run python scripts/eda.py --data-dir build/fixture-data --docs-dir build/eda --synthetic
