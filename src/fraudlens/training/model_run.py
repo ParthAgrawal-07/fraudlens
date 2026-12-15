@@ -72,23 +72,43 @@ def record_run(
     use_mlflow: bool = True,
     extra_metrics: Mapping[str, float] | None = None,
     on_run: Callable[[MlflowMetricsSink], None] | None = None,
+    sink: MlflowMetricsSink | None = None,
 ) -> RunRecord:
-    """Log one validation result to MLflow (optional) and append its comparison row."""
+    """Log one validation result to MLflow (optional) and append its comparison row.
+
+    Pass ``sink`` to log into a run that is already open (FL-8 opens its run first so the
+    tuning trials nest under it); otherwise a new run is opened and closed here.
+    """
     layout = DataLayout(settings.data_dir)
     tags = run_tags(layout.version_file)
     run_id = ""
-    if use_mlflow:
-        with build_metrics_sink(settings, run_name=f"train-{model}") as sink:
-            sink.set_tags({**tags, "stage": "training", "model": model})
-            sink.log_params({**params, "seed": settings.seed, **_input_params(inputs)})
-            log_evaluation(sink, result, split=EVAL_SPLIT)
-            if extra_metrics:
-                sink.log_metrics(extra_metrics)
-            sink.log_text(calibration_json(result), f"calibration_{EVAL_SPLIT}.json")
-            sink.log_text(feature_list_json(inputs), "features.json")
+    if sink is not None:
+        run_id = _log_run(
+            sink,
+            settings=settings,
+            model=model,
+            params=params,
+            result=result,
+            inputs=inputs,
+            tags=tags,
+            extra_metrics=extra_metrics,
+        )
+        if on_run is not None:
+            on_run(sink)
+    elif use_mlflow:
+        with build_metrics_sink(settings, run_name=f"train-{model}") as opened:
+            run_id = _log_run(
+                opened,
+                settings=settings,
+                model=model,
+                params=params,
+                result=result,
+                inputs=inputs,
+                tags=tags,
+                extra_metrics=extra_metrics,
+            )
             if on_run is not None:
-                on_run(sink)
-            run_id = sink.run_id
+                on_run(opened)
     row = append_comparison_row(
         settings.reports_dir,
         f"{model} ({EVAL_SPLIT})",
@@ -97,6 +117,27 @@ def record_run(
         run_id=run_id,
     )
     return RunRecord(run_id=run_id, row=row, data_version=tags["data_version"])
+
+
+def _log_run(
+    sink: MlflowMetricsSink,
+    *,
+    settings: Settings,
+    model: str,
+    params: Params,
+    result: EvalResult,
+    inputs: ModelInputs,
+    tags: Mapping[str, str],
+    extra_metrics: Mapping[str, float] | None,
+) -> str:
+    sink.set_tags({**tags, "stage": "training", "model": model})
+    sink.log_params({**params, "seed": settings.seed, **_input_params(inputs)})
+    log_evaluation(sink, result, split=EVAL_SPLIT)
+    if extra_metrics:
+        sink.log_metrics(extra_metrics)
+    sink.log_text(calibration_json(result), f"calibration_{EVAL_SPLIT}.json")
+    sink.log_text(feature_list_json(inputs), "features.json")
+    return sink.run_id
 
 
 def feature_list_json(inputs: ModelInputs) -> str:
