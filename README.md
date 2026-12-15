@@ -6,7 +6,7 @@ A real-time fraud scoring service: point-in-time-correct features, a tuned Light
 a Temporal Transformer written from scratch, a distilled ONNX model served under 50 ms p99,
 and drift detection with safe retraining. Everything is reproducible from `make` targets.
 
-> Status: Sprint 1 (foundation, data and evaluation harness) in progress.
+> Status: Sprint 1 (foundation, data and evaluation harness) in review.
 
 ## Quick start
 
@@ -31,7 +31,8 @@ competition data. To download it you need, once:
 
 Then `make data` downloads, validates and writes `data/bronze`, `data/silver` and
 `data/VERSION`; `make splits` writes the time-based `data/gold` splits; `make eda` writes
-[docs/eda.md](docs/eda.md) and its charts. See [the data pipeline](docs/architecture/data-pipeline.md).
+[docs/eda.md](docs/eda.md) and its charts; `make eval-dummy` puts a random-score baseline
+into [reports/model_comparison.md](reports/model_comparison.md). See [the data pipeline](docs/architecture/data-pipeline.md).
 
 ## Layout (hexagonal)
 
@@ -55,7 +56,7 @@ data/              downloaded and derived data (git-ignored)
 
 - [CLAUDE.md](CLAUDE.md): the rules every change follows
 - [Requirements](docs/requirements.md): functional and non-functional targets, each with a story
-- [Architecture overview](docs/architecture/overview.md), [data pipeline](docs/architecture/data-pipeline.md) and [ADRs](docs/adr)
+- [Architecture overview](docs/architecture/overview.md), [data pipeline](docs/architecture/data-pipeline.md), [evaluation](docs/architecture/evaluation.md) and [ADRs](docs/adr)
 - [Stand-up log](docs/standup.md)
 
 ## License
