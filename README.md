@@ -50,6 +50,10 @@ until Sprint 4.
   folds of the train split, optimising PR-AUC with early stopping; refitted on train,
   evaluated on validation and registered in MLflow as `fraudlens-lgbm`. See
   [ADR-0006](docs/adr/0006-gradient-boosting-and-tuning.md).
+- `make shap-report`: global SHAP summary, top-5 dependence plots, permutation importance
+  and a feature-selection check for the registered model, written to
+  [docs/shap.md](docs/shap.md). Per transaction, `core/explain.py` returns the top three
+  reasons in plain words.
 
 ## Layout (hexagonal)
 
