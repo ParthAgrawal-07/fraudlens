@@ -529,6 +529,7 @@ dependencies = [
 dev = [
     { name = "hypothesis" },
     { name = "import-linter" },
+    { name = "matplotlib" },
     { name = "mypy" },
     { name = "pre-commit" },
     { name = "pre-commit-hooks" },
@@ -553,6 +554,7 @@ requires-dist = [
 dev = [
     { name = "hypothesis", specifier = ">=6.120" },
     { name = "import-linter", specifier = ">=2.3" },
+    { name = "matplotlib", specifier = ">=3.11.2" },
     { name = "mypy", specifier = ">=1.18" },
     { name = "pre-commit", specifier = ">=4.0" },
     { name = "pre-commit-hooks", specifier = ">=5.0" },
