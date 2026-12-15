@@ -4,3 +4,4 @@ One row per evaluated model, appended by `fraudlens.training.reporting`. Metrics
 
 | Model | Data version | PR-AUC | ROC-AUC | Recall @1% FPR | Precision there | Savings | Savings share | Brier | Run |
 |---|---|---|---|---|---|---|---|---|---|
+| dummy-random | `7c985bfa01bf` | 0.0389 | 0.5012 | 1.07% | 4.01% | 372 | 0.1% | 0.3337 | 712e0111 |
