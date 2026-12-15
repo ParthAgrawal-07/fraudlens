@@ -86,3 +86,20 @@ def features_data_dir(tmp_path_factory: pytest.TempPathFactory, gold_data_dir: P
     shutil.copytree(gold_data_dir, root)
     features.run(Settings(data_dir=root), FeatureConfig(), use_mlflow=False)
     return root
+
+
+@pytest.fixture(scope="session")
+def sequences_data_dir(tmp_path_factory: pytest.TempPathFactory, features_data_dir: Path) -> Path:
+    """A copy of ``features_data_dir`` after ``make sequences`` (max_len 8): gold/sequences/
+    exists. Shared by the session: tests must treat it as read-only."""
+    import shutil  # noqa: PLC0415
+
+    from fraudlens.core.features import FeatureConfig  # noqa: PLC0415
+    from fraudlens.core.layout import DataLayout  # noqa: PLC0415
+    from fraudlens.core.sequences import SequenceConfig  # noqa: PLC0415
+    from fraudlens.training import sequences  # noqa: PLC0415
+
+    root = tmp_path_factory.mktemp("sequences") / "data"
+    shutil.copytree(features_data_dir, root)
+    sequences.build(DataLayout(root), SequenceConfig(max_len=8), FeatureConfig())
+    return root
