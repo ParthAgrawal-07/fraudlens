@@ -518,11 +518,13 @@ dependencies = [
     { name = "kagglehub" },
     { name = "mlflow" },
     { name = "numpy" },
+    { name = "pandas" },
     { name = "pandera", extra = ["polars"] },
     { name = "polars" },
     { name = "pyarrow" },
     { name = "pydantic" },
     { name = "pydantic-settings" },
+    { name = "scikit-learn" },
 ]
 
 [package.dev-dependencies]
@@ -536,7 +538,6 @@ dev = [
     { name = "pytest" },
     { name = "pytest-cov" },
     { name = "ruff" },
-    { name = "scikit-learn" },
 ]
 
 [package.metadata]
@@ -544,11 +545,13 @@ requires-dist = [
     { name = "kagglehub", specifier = ">=1.0.3" },
     { name = "mlflow", specifier = ">=3.18" },
     { name = "numpy", specifier = ">=2.2" },
+    { name = "pandas", specifier = ">=2.2" },
     { name = "pandera", extras = ["polars"], specifier = ">=0.36" },
     { name = "polars", specifier = ">=2.2" },
     { name = "pyarrow", specifier = ">=20" },
     { name = "pydantic", specifier = ">=2.10" },
     { name = "pydantic-settings", specifier = ">=2.10" },
+    { name = "scikit-learn", specifier = ">=1.10.0" },
 ]
 
 [package.metadata.requires-dev]
@@ -562,7 +565,6 @@ dev = [
     { name = "pytest", specifier = ">=8.4" },
     { name = "pytest-cov", specifier = ">=6.0" },
     { name = "ruff", specifier = ">=0.14" },
-    { name = "scikit-learn", specifier = ">=1.10.0" },
 ]
 
 [[package]]
