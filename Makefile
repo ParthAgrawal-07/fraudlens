@@ -7,7 +7,7 @@ RUN := $(UV) run
 export MLFLOW_DISABLE_TELEMETRY := true
 export DO_NOT_TRACK := true
 
-.PHONY: help install fmt lint typecheck arch test test-slow cov check data mlflow-ui clean
+.PHONY: help install fmt lint typecheck arch test test-slow check docs-check data mlflow-ui clean
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-14s %s\n", $$1, $$2}'
@@ -37,6 +37,9 @@ test-slow: ## Only the slow tests (training, load)
 	$(RUN) pytest -m slow
 
 check: lint typecheck arch test ## Everything CI runs on a pull request
+
+docs-check: ## Parse every Mermaid diagram in the Markdown docs (needs Node 20+)
+	cd tools/mermaid-check && npm ci --no-audit --no-fund --silent && node check.mjs ../..
 
 data: ## Download, validate and store the dataset as Parquet (FL-3)
 	@echo "make data arrives with FL-3" && exit 1
