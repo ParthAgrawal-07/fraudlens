@@ -65,6 +65,8 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101", "S108", "PLR2004", "ARG001"]
 "scripts/**" = ["T201"]
+# the GPU notebook runs shell steps (git, uv, make) and imports platform modules lazily
+"notebooks/**" = ["T201", "S602", "S603", "S607", "PLC0415"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["fraudlens", "tests"]
