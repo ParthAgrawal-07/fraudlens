@@ -8,11 +8,21 @@ import numpy.typing as npt
 
 FloatArray = npt.NDArray[np.float64]
 
+#: One feature value: a number, a category label, or ``None`` when missing.
+FeatureValue = float | int | str | None
+#: Feature columns by name, all the same length (one entry per row to score).
+FeatureColumns = Mapping[str, Sequence[FeatureValue]]
+
 
 class Model(Protocol):
     """A fitted fraud model. Scores are probabilities of fraud in [0, 1]."""
 
-    def predict_proba(self, features: Mapping[str, Sequence[float]]) -> FloatArray:
+    @property
+    def feature_names(self) -> Sequence[str]:
+        """The columns ``predict_proba`` reads; any other column passed in is ignored."""
+        ...
+
+    def predict_proba(self, features: FeatureColumns) -> FloatArray:
         """Return one fraud probability per row of ``features`` (column name -> values)."""
         ...
 
