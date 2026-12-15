@@ -6,8 +6,14 @@ UV ?= uv
 RUN := $(UV) run
 export MLFLOW_DISABLE_TELEMETRY := true
 export DO_NOT_TRACK := true
+export MLFLOW_DISABLE_AGENT_HINT := 1
 
-.PHONY: help install fmt lint typecheck arch test test-slow check docs-check data mlflow-ui clean
+DATASET ?= ieee-cis
+DATA_DIR ?= $(or $(FRAUDLENS_DATA_DIR),data)
+FIXTURE_DATA_DIR ?= build/fixture-data
+export FRAUDLENS_DATA_DIR := $(DATA_DIR)
+
+.PHONY: help install fmt lint typecheck arch test test-slow check docs-check data data-fixture mlflow-ui clean
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-14s %s\n", $$1, $$2}'
@@ -41,8 +47,14 @@ check: lint typecheck arch test ## Everything CI runs on a pull request
 docs-check: ## Parse every Mermaid diagram in the Markdown docs (needs Node 20+)
 	cd tools/mermaid-check && npm ci --no-audit --no-fund --silent && node check.mjs ../..
 
-data: ## Download, validate and store the dataset as Parquet (FL-3)
-	@echo "make data arrives with FL-3" && exit 1
+data: ## Download (needs your Kaggle token), validate and store DATASET as Parquet + VERSION
+	$(RUN) python -m fraudlens.training.data --dataset $(DATASET)
+
+data-fixture: ## Same pipeline on 2,000 synthetic rows in FIXTURE_DATA_DIR (no download)
+	$(RUN) python -m tests.fixtures.make_fixture $(FIXTURE_DATA_DIR)/raw/ieee-cis
+	FRAUDLENS_DATA_DIR=$(FIXTURE_DATA_DIR) $(RUN) python -m fraudlens.training.data \
+		--dataset ieee-cis --no-mlflow
+	@echo "Synthetic data ready. Use DATA_DIR=$(FIXTURE_DATA_DIR) with later targets."
 
 mlflow-ui: ## Browse local MLflow runs at http://127.0.0.1:5000
 	$(RUN) mlflow ui --backend-store-uri sqlite:///mlruns/mlflow.db \

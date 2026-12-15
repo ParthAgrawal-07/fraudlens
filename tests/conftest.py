@@ -33,3 +33,13 @@ def _offline_and_isolated(monkeypatch: pytest.MonkeyPatch) -> None:
 def mlflow_store(tmp_path: Path) -> tuple[str, Path]:
     """A throwaway local MLflow store: (tracking URI, artifact root)."""
     return f"sqlite:///{tmp_path / 'mlflow.db'}", tmp_path / "artifacts"
+
+
+@pytest.fixture(scope="session")
+def raw_ieee_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Synthetic raw IEEE-CIS CSVs (2,000 rows), written once per test session."""
+    from tests.fixtures.make_fixture import write_raw_ieee  # noqa: PLC0415
+
+    directory = tmp_path_factory.mktemp("raw") / "ieee-cis"
+    write_raw_ieee(directory)
+    return directory

@@ -16,6 +16,7 @@ concurrency:
 env:
   MLFLOW_DISABLE_TELEMETRY: "true"
   DO_NOT_TRACK: "true"
+  MLFLOW_DISABLE_AGENT_HINT: "1"
 
 jobs:
   check:
@@ -48,3 +49,18 @@ jobs:
           cache-dependency-path: tools/mermaid-check/package-lock.json
       - name: make docs-check
         run: make docs-check
+
+  pipeline:
+    name: pipeline smoke (synthetic data, no download)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.12"
+          enable-cache: true
+      - name: Install from the lock file
+        run: uv sync --frozen
+      - name: make data-fixture
+        run: make data-fixture
