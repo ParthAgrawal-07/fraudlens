@@ -13,7 +13,7 @@ DATA_DIR ?= $(or $(FRAUDLENS_DATA_DIR),data)
 FIXTURE_DATA_DIR ?= build/fixture-data
 export FRAUDLENS_DATA_DIR := $(DATA_DIR)
 
-.PHONY: help install fmt lint typecheck arch test test-slow check docs-check data data-fixture splits eda eval-dummy features sequences train-lr train-transformer train-gru train-lgbm compare ensemble shap-report mlflow-ui clean
+.PHONY: help install fmt lint typecheck arch test test-slow check docs-check data data-fixture splits eda eval-dummy features sequences train-lr train-transformer train-gru train-lgbm compare ensemble student shap-report mlflow-ui clean
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-14s %s\n", $$1, $$2}'
@@ -97,6 +97,11 @@ SEQUENCE_MODEL ?= transformer
 ENSEMBLE_FLAGS ?=
 ensemble: ## Stack LightGBM + SEQUENCE_MODEL on val, calibrate, pick thresholds, report test ONCE -> reports/final_test.md
 	$(RUN) python -m fraudlens.training.ensemble --sequence-model $(SEQUENCE_MODEL) --device $(DEVICE) $(ENSEMBLE_FLAGS)
+
+STUDENT_EPOCHS ?= 10
+STUDENT_FLAGS ?=
+student: ## Distil the ensemble into a small ONNX model (run make ensemble first) -> reports/distillation.md
+	$(RUN) python -m fraudlens.training.distill --epochs $(STUDENT_EPOCHS) --device $(DEVICE) $(STUDENT_FLAGS)
 
 shap-report: ## docs/shap.md and docs/img/shap_*.png from the registered fraudlens-lgbm (run make train-lgbm first)
 	$(RUN) python scripts/shap_report.py --data-dir $(DATA_DIR)

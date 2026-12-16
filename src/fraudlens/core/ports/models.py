@@ -1,7 +1,7 @@
-"""Model-side ports. Their adapters arrive in later stories (FL-6, FL-8, FL-16, FL-17)."""
+"""Model-side ports, implemented by the adapters of FL-6, FL-8, FL-16 and FL-17."""
 
 from collections.abc import Mapping, Sequence
-from typing import Protocol
+from typing import Any, Protocol
 
 import numpy as np
 import numpy.typing as npt
@@ -24,6 +24,27 @@ class Model(Protocol):
 
     def predict_proba(self, features: FeatureColumns) -> FloatArray:
         """Return one fraud probability per row of ``features`` (column name -> values)."""
+        ...
+
+
+#: Named input arrays for a model that reads tensors (shapes depend on the model).
+TensorInputs = Mapping[str, npt.NDArray[Any]]
+
+
+class TensorModel(Protocol):
+    """A fitted model that reads named arrays instead of feature columns (FL-16's student).
+
+    The student reads a short transaction history as tensors, which the column-shaped
+    :class:`Model` cannot carry. Scores are fraud probabilities in [0, 1].
+    """
+
+    @property
+    def input_names(self) -> Sequence[str]:
+        """The arrays ``predict_tensors`` needs, by name."""
+        ...
+
+    def predict_tensors(self, inputs: TensorInputs) -> FloatArray:
+        """Return one fraud probability per row (the first axis of every input)."""
         ...
 
 

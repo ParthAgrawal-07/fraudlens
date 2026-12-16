@@ -13,6 +13,8 @@ from fraudlens.core.ports.models import (
     FeatureValue,
     Model,
     ModelRegistry,
+    TensorInputs,
+    TensorModel,
 )
 
 __all__ = [
@@ -24,4 +26,6 @@ __all__ = [
     "Model",
     "ModelRegistry",
     "RawDataDownloader",
+    "TensorInputs",
+    "TensorModel",
 ]

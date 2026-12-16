@@ -142,10 +142,17 @@ def predict(
 
 
 class Trainer:
-    """Fit ``model`` with ``loss`` on a training loader, keeping the best validation epoch."""
+    """Fit ``model`` with ``loss`` on a training loader, keeping the best validation epoch.
 
-    def __init__(self, model: nn.Module, loss: LossFn, config: TrainerConfig) -> None:
+    ``target_key`` is the batch entry the loss compares the logits with: ``label`` by
+    default; FL-16's student learns from ``target``, the label and the teacher's probability.
+    """
+
+    def __init__(
+        self, model: nn.Module, loss: LossFn, config: TrainerConfig, *, target_key: str = "label"
+    ) -> None:
         self.config = config
+        self.target_key = target_key
         self.device = resolve_device(config.device)
         self.model = model.to(self.device)
         self.loss = loss
@@ -212,7 +219,7 @@ class Trainer:
             optimiser.zero_grad(set_to_none=True)
             with torch.autocast(device_type=self.device.type, enabled=self.use_amp):
                 logits = _logits(self.model, batch)
-            loss = self.loss(logits.float(), batch["label"])
+            loss = self.loss(logits.float(), batch[self.target_key])
             scaled: torch.Tensor = scaler.scale(loss)
             scaled.backward()  # type: ignore[no-untyped-call]
             scaler.unscale_(optimiser)
@@ -220,7 +227,7 @@ class Trainer:
             scaler.step(optimiser)
             scaler.update()
             scheduler.step()
-            size = int(batch["label"].shape[0])
+            size = int(batch[self.target_key].shape[0])
             total += float(loss.detach()) * size
             rows += size
         return total / max(rows, 1)

@@ -68,6 +68,12 @@ until `make ensemble` scores it once.
   once into [reports/final_test.md](reports/final_test.md). Registered in MLflow as
   `fraudlens-ensemble`; a second test evaluation needs `ENSEMBLE_FLAGS=--allow-test-reuse`.
   See [ADR-0010](docs/adr/0010-stacked-ensemble-and-thresholds.md).
+- `make student`: distils the ensemble into one small model (a GRU over the last 16
+  transactions plus an MLP on the current one), trained on the labels and the ensemble's
+  calibrated scores, exported to ONNX and checked against PyTorch to 1e-4. Compares teacher
+  and student PR-AUC and CPU latency in [reports/distillation.md](reports/distillation.md)
+  and registers `fraudlens-student`. See
+  [ADR-0011](docs/adr/0011-distilled-onnx-student.md).
 - `make train-lr`: logistic regression baseline (imputation, scaling, one-hot, balanced
   class weights).
 - `make train-lgbm`: LightGBM tuned with Optuna (`N_TRIALS`, default 50) on rolling time

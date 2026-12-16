@@ -12,6 +12,9 @@ dependencies = [
     "lightgbm>=4.6",
     "mlflow>=3.18",
     "numpy>=2.2",
+    "onnx>=1.23.2",
+    "onnxruntime>=1.32.0",
+    "onnxscript>=0.7.2",
     "optuna>=4.5",
     "pandas>=2.2",
     "pandera[polars]>=0.36",
@@ -84,7 +87,7 @@ enable_error_code = ["ignore-without-code", "redundant-expr", "truthy-bool"]
 plugins = ["pydantic.mypy"]
 
 [[tool.mypy.overrides]]
-module = ["mlflow", "mlflow.*", "kagglehub", "kagglehub.*", "sklearn", "sklearn.*", "pandas", "pandas.*", "lightgbm", "lightgbm.*", "optuna", "optuna.*", "shap", "shap.*"]
+module = ["mlflow", "mlflow.*", "kagglehub", "kagglehub.*", "sklearn", "sklearn.*", "pandas", "pandas.*", "lightgbm", "lightgbm.*", "optuna", "optuna.*", "shap", "shap.*", "onnxruntime", "onnxruntime.*"]
 ignore_missing_imports = true
 
 # ---------------------------------------------------------------- pytest
