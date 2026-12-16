@@ -41,6 +41,9 @@ harness; each run is logged to MLflow and appends a `(val)` row to
 [reports/model_comparison.md](reports/model_comparison.md). The test split stays untouched
 until Sprint 4.
 
+- `make features`: point-in-time features (card history over 1 h / 24 h / 7 d, amount
+  z-score, time since last, smoothed device and product fraud rates, new device and
+  address) written next to each split. See [features](docs/architecture/features.md).
 - `make train-lr`: logistic regression baseline (imputation, scaling, one-hot, balanced
   class weights).
 
@@ -66,7 +69,7 @@ data/              downloaded and derived data (git-ignored)
 
 - [CLAUDE.md](CLAUDE.md): the rules every change follows
 - [Requirements](docs/requirements.md): functional and non-functional targets, each with a story
-- [Architecture overview](docs/architecture/overview.md), [data pipeline](docs/architecture/data-pipeline.md), [evaluation](docs/architecture/evaluation.md) and [ADRs](docs/adr)
+- [Architecture overview](docs/architecture/overview.md), [data pipeline](docs/architecture/data-pipeline.md), [evaluation](docs/architecture/evaluation.md), [features](docs/architecture/features.md) and [ADRs](docs/adr)
 - [Stand-up log](docs/standup.md)
 
 ## License
