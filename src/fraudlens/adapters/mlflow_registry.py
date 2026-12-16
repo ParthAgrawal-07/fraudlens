@@ -7,8 +7,10 @@ and a ``data_version`` tag on the model version.
 
 from __future__ import annotations
 
+import json
 import tempfile
 from pathlib import Path
+from typing import Any
 
 import lightgbm as lgb
 import mlflow
@@ -16,11 +18,13 @@ import mlflow.lightgbm
 from mlflow.tracking import MlflowClient
 
 from fraudlens.adapters.lightgbm_model import FeatureSchema, LightgbmModel
+from fraudlens.adapters.onnx_model import OnnxModel
 from fraudlens.core.ensemble import EnsembleSpec
 
 SCHEMA_FILE = "feature_schema.json"
 MODEL_ARTIFACT = "model"
 ENSEMBLE_FILE = "ensemble/ensemble.json"
+STUDENT_DIR = "student"
 
 
 def log_lightgbm_model(model: LightgbmModel, *, registered_name: str, data_version: str) -> str:
@@ -84,3 +88,14 @@ class MlflowModelRegistry:
         with tempfile.TemporaryDirectory() as tmp:
             path = self._client.download_artifacts(version.run_id, ENSEMBLE_FILE, tmp)
             return EnsembleSpec.from_json(Path(path).read_text())
+
+    def load_student(self, name: str, version_or_alias: str) -> tuple[OnnxModel, dict[str, Any]]:
+        """The FL-16 student: its ONNX graph and ``student.json`` (inputs, window, columns)."""
+        version = self._client.get_model_version(name, self.resolve(name, version_or_alias))
+        if version.run_id is None:
+            msg = f"{name} version {version.version} has no source run"
+            raise LookupError(msg)
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(self._client.download_artifacts(version.run_id, STUDENT_DIR, tmp))
+            card: dict[str, Any] = json.loads((folder / "student.json").read_text())
+            return OnnxModel((folder / "student.onnx").read_bytes()), card
