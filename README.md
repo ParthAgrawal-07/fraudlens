@@ -39,7 +39,7 @@ into [reports/model_comparison.md](reports/model_comparison.md). See [the data p
 Every model trains on the train split and is judged once on validation through the same
 harness; each run is logged to MLflow and appends a `(val)` row to
 [reports/model_comparison.md](reports/model_comparison.md). The test split stays untouched
-until Sprint 4.
+until `make ensemble` scores it once.
 
 - `make features`: point-in-time features (card history over 1 h / 24 h / 7 d, amount
   z-score, time since last, smoothed device and product fraud rates, new device and
@@ -61,6 +61,13 @@ until Sprint 4.
   amount band, and CPU latency per transaction. Tables go to
   [docs/model_comparison.md](docs/model_comparison.md) (the findings there are written by
   hand) and to MLflow.
+- `make ensemble`: stacks LightGBM and a sequence model (`SEQUENCE_MODEL`, default
+  `transformer`) with a logistic regression fitted on the earlier half of validation,
+  calibrates it (Platt or isotonic, whichever has the lower cross-validated Brier score)
+  and sets the block and review thresholds on the later half, then scores the test split
+  once into [reports/final_test.md](reports/final_test.md). Registered in MLflow as
+  `fraudlens-ensemble`; a second test evaluation needs `ENSEMBLE_FLAGS=--allow-test-reuse`.
+  See [ADR-0010](docs/adr/0010-stacked-ensemble-and-thresholds.md).
 - `make train-lr`: logistic regression baseline (imputation, scaling, one-hot, balanced
   class weights).
 - `make train-lgbm`: LightGBM tuned with Optuna (`N_TRIALS`, default 50) on rolling time

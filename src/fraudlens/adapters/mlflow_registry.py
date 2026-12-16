@@ -16,9 +16,11 @@ import mlflow.lightgbm
 from mlflow.tracking import MlflowClient
 
 from fraudlens.adapters.lightgbm_model import FeatureSchema, LightgbmModel
+from fraudlens.core.ensemble import EnsembleSpec
 
 SCHEMA_FILE = "feature_schema.json"
 MODEL_ARTIFACT = "model"
+ENSEMBLE_FILE = "ensemble/ensemble.json"
 
 
 def log_lightgbm_model(model: LightgbmModel, *, registered_name: str, data_version: str) -> str:
@@ -72,3 +74,13 @@ class MlflowModelRegistry:
             path = self._client.download_artifacts(version.run_id, SCHEMA_FILE, tmp)
             schema = FeatureSchema.from_json(Path(path).read_text())
         return LightgbmModel(booster, schema)
+
+    def load_ensemble(self, name: str, version_or_alias: str) -> EnsembleSpec:
+        """The FL-15 ensemble spec (meta-model, calibrator, decision bands) of a version."""
+        version = self._client.get_model_version(name, self.resolve(name, version_or_alias))
+        if version.run_id is None:
+            msg = f"{name} version {version.version} has no source run"
+            raise LookupError(msg)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._client.download_artifacts(version.run_id, ENSEMBLE_FILE, tmp)
+            return EnsembleSpec.from_json(Path(path).read_text())

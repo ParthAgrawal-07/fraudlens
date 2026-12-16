@@ -12,6 +12,8 @@ from pathlib import Path
 
 import pytest
 
+from fraudlens.config import Settings
+
 
 @pytest.fixture(autouse=True)
 def _offline_and_isolated(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -103,3 +105,57 @@ def sequences_data_dir(tmp_path_factory: pytest.TempPathFactory, features_data_d
     shutil.copytree(features_data_dir, root)
     sequences.build(DataLayout(root), SequenceConfig(max_len=8), FeatureConfig())
     return root
+
+
+TINY_SEQUENCE_PARAMS = {
+    "gru": {"d_model": 8, "hidden": 8, "time_hidden": 4},
+    "transformer": {"d_model": 8, "n_heads": 2, "n_layers": 1, "d_ff": 16, "time_hidden": 4},
+}
+
+
+@pytest.fixture(scope="session")
+def trained_root(tmp_path_factory: pytest.TempPathFactory, sequences_data_dir: Path) -> Path:
+    """A workspace with its own copy of ``sequences_data_dir`` (as ``data/``), a throwaway
+    MLflow store holding a registered ``fraudlens-lgbm``, and one seed of each sequence model
+    in ``checkpoints/``. Shared by the session: copy it before writing to it."""
+    import shutil  # noqa: PLC0415
+
+    from fraudlens.training import lgbm, train_sequence  # noqa: PLC0415
+    from fraudlens.training.trainer import TrainerConfig  # noqa: PLC0415
+
+    root = tmp_path_factory.mktemp("trained")
+    shutil.copytree(sequences_data_dir, root / "data")
+    settings = workspace_settings(root)
+    fast = lgbm.LgbmConfig(n_trials=2, max_rounds=100, early_stopping_rounds=10, num_threads=2)
+    lgbm.run(settings, fast)
+    for kind, params in TINY_SEQUENCE_PARAMS.items():
+        train_sequence.train_one(
+            settings,
+            kind=kind,  # type: ignore[arg-type]
+            seed=1,
+            model_params=params,
+            trainer_config=TrainerConfig(epochs=1, batch_size=256, device="cpu"),
+            use_mlflow=False,
+        )
+    return root
+
+
+def workspace_settings(root: Path) -> Settings:
+    """Settings whose data, reports, checkpoints and MLflow store all live under ``root``."""
+    return Settings(
+        data_dir=root / "data",
+        reports_dir=root / "reports",
+        checkpoint_dir=root / "checkpoints",
+        mlflow_tracking_uri=f"sqlite:///{root / 'mlflow.db'}",
+        mlflow_artifact_root=root / "artifacts",
+    )
+
+
+@pytest.fixture
+def trained_copy(trained_root: Path, tmp_path: Path) -> Path:
+    """A private copy of ``trained_root`` that a test may write to."""
+    import shutil  # noqa: PLC0415
+
+    target = tmp_path / "workspace"
+    shutil.copytree(trained_root, target)
+    return target
