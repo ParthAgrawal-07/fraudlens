@@ -43,3 +43,30 @@ def raw_ieee_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
     directory = tmp_path_factory.mktemp("raw") / "ieee-cis"
     write_raw_ieee(directory)
     return directory
+
+
+@pytest.fixture(scope="session")
+def gold_data_dir(tmp_path_factory: pytest.TempPathFactory, raw_ieee_dir: Path) -> Path:
+    """Data root with raw, bronze, silver, VERSION and gold splits built from the fixture by
+    the real pipeline. Shared by the session: tests must treat it as read-only."""
+    import shutil  # noqa: PLC0415
+
+    import polars as pl  # noqa: PLC0415
+
+    from fraudlens.core.datasets import IeeeCisSpec  # noqa: PLC0415
+    from fraudlens.core.layout import DataLayout  # noqa: PLC0415
+    from fraudlens.core.splits import time_split  # noqa: PLC0415
+    from fraudlens.training import data_pipeline  # noqa: PLC0415
+    from fraudlens.training.splits import write_gold  # noqa: PLC0415
+
+    class NoDownload:
+        def download(self, *_args: object) -> None:
+            raise AssertionError
+
+    layout = DataLayout(tmp_path_factory.mktemp("gold") / "data")
+    shutil.copytree(raw_ieee_dir, layout.raw_dir("ieee-cis"))
+    data_pipeline.run(IeeeCisSpec(), layout, NoDownload())
+    write_gold(
+        layout.silver_transactions, layout, time_split(pl.read_parquet(layout.silver_transactions))
+    )
+    return layout.root

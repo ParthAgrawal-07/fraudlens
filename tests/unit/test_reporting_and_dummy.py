@@ -1,23 +1,19 @@
 import json
-import shutil
 from pathlib import Path
 
 import polars as pl
 import pytest
 
 from fraudlens.config import Settings
-from fraudlens.core.datasets import IeeeCisSpec
 from fraudlens.core.evaluation import evaluate
 from fraudlens.core.layout import DataLayout
-from fraudlens.core.splits import time_split
-from fraudlens.training import data_pipeline, eval_dummy
+from fraudlens.training import eval_dummy
 from fraudlens.training.reporting import (
     COMPARISON_FILE,
     append_comparison_row,
     calibration_json,
     log_evaluation,
 )
-from fraudlens.training.splits import write_gold
 
 
 class RecordingSink:
@@ -58,17 +54,8 @@ def test_calibration_json() -> None:
 
 
 @pytest.fixture
-def gold_dir(tmp_path: Path, raw_ieee_dir: Path) -> Path:
-    class NoDownload:
-        def download(self, *_args: object) -> None:
-            raise AssertionError
-
-    layout = DataLayout(tmp_path / "data")
-    shutil.copytree(raw_ieee_dir, layout.raw_dir("ieee-cis"))
-    data_pipeline.run(IeeeCisSpec(), layout, NoDownload())
-    split = time_split(pl.read_parquet(layout.silver_transactions))
-    write_gold(layout.silver_transactions, layout, split)
-    return layout.root
+def gold_dir(gold_data_dir: Path) -> Path:
+    return gold_data_dir
 
 
 def test_eval_dummy_logs_and_appends(

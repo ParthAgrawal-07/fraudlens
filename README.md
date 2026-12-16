@@ -34,6 +34,16 @@ Then `make data` downloads, validates and writes `data/bronze`, `data/silver` an
 [docs/eda.md](docs/eda.md) and its charts; `make eval-dummy` puts a random-score baseline
 into [reports/model_comparison.md](reports/model_comparison.md). See [the data pipeline](docs/architecture/data-pipeline.md).
 
+## Models
+
+Every model trains on the train split and is judged once on validation through the same
+harness; each run is logged to MLflow and appends a `(val)` row to
+[reports/model_comparison.md](reports/model_comparison.md). The test split stays untouched
+until Sprint 4.
+
+- `make train-lr`: logistic regression baseline (imputation, scaling, one-hot, balanced
+  class weights).
+
 ## Layout (hexagonal)
 
 ```
