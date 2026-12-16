@@ -50,6 +50,12 @@ until Sprint 4.
 - `src/fraudlens/models/transformer.py`: a Temporal Transformer written from `torch.nn`
   primitives (feature embeddings, learned time-gap encoding, masked multi-head attention,
   pre-norm blocks, `[CLS]` pooling). See [ADR-0008](docs/adr/0008-temporal-transformer.md).
+- `make train-transformer` and `make train-gru`: train the Temporal Transformer and a GRU
+  baseline on the sequences, one run per seed in `SEEDS` (default `42 43 44`), with focal
+  loss, AdamW, warm-up plus cosine, gradient clipping and early stopping on validation
+  PR-AUC. Checkpoints go to `checkpoints/` and to MLflow. `DEVICE=cuda` uses a GPU; see
+  [the GPU notebook](notebooks/train_on_gpu.ipynb) to run on Kaggle or Colab, and
+  [ADR-0009](docs/adr/0009-imbalance-loss-and-training-loop.md) for the loss.
 - `make train-lr`: logistic regression baseline (imputation, scaling, one-hot, balanced
   class weights).
 - `make train-lgbm`: LightGBM tuned with Optuna (`N_TRIALS`, default 50) on rolling time

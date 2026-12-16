@@ -86,6 +86,10 @@ class MlflowMetricsSink:
     def set_tags(self, tags: Mapping[str, str]) -> None:
         mlflow.set_tags(dict(tags))
 
+    def log_artifact(self, path: Path, artifact_path: str | None = None) -> None:
+        """Copy a local file (for example a model checkpoint) into the run's artifacts."""
+        mlflow.log_artifact(str(path), artifact_path)
+
     def log_text(self, text: str, artifact_file: str) -> None:
         """Store a small text artifact (for example a markdown report) with the run."""
         mlflow.log_text(text, artifact_file)

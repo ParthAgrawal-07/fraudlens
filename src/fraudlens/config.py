@@ -19,6 +19,7 @@ class Settings(BaseSettings):
 
     data_dir: Path = Path("data")
     reports_dir: Path = Path("reports")
+    checkpoint_dir: Path = Path("checkpoints")
     mlflow_tracking_uri: str = "sqlite:///mlruns/mlflow.db"
     mlflow_artifact_root: Path = Path("mlruns/artifacts")
     experiment_name: str = "fraudlens"
