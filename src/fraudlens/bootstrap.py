@@ -11,13 +11,16 @@ def build_clock() -> Clock:
     return SystemClock()
 
 
-def build_metrics_sink(settings: Settings, run_name: str) -> MlflowMetricsSink:
+def build_metrics_sink(
+    settings: Settings, run_name: str, *, nested: bool = False
+) -> MlflowMetricsSink:
     """Return an MLflow sink for one run; use it as a context manager."""
     return MlflowMetricsSink(
         tracking_uri=settings.mlflow_tracking_uri,
         artifact_root=settings.mlflow_artifact_root,
         experiment_name=settings.experiment_name,
         run_name=run_name,
+        nested=nested,
     )
 
 

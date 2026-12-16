@@ -20,7 +20,9 @@ from mlflow.tracking import MlflowClient
 class MlflowMetricsSink:
     """Implements :class:`fraudlens.core.ports.MetricsSink` for one MLflow run.
 
-    Use as a context manager so the run is always closed, also on errors::
+    Use as a context manager so the run is always closed, also on errors. With
+    ``nested=True`` the run becomes a child of the run that is open, as used for tuning
+    trials::
 
         with MlflowMetricsSink(uri, artifacts, "fraudlens", run_name="eval-dummy") as sink:
             sink.log_metrics({"pr_auc": 0.1})
@@ -32,8 +34,11 @@ class MlflowMetricsSink:
         artifact_root: Path,
         experiment_name: str,
         run_name: str | None = None,
+        *,
+        nested: bool = False,
     ) -> None:
         self._tracking_uri = tracking_uri
+        self._nested = nested
         self._artifact_root = artifact_root
         self._experiment_name = experiment_name
         self._run_name = run_name
@@ -58,7 +63,9 @@ class MlflowMetricsSink:
             )
         else:
             experiment_id = experiment.experiment_id
-        run = mlflow.start_run(experiment_id=experiment_id, run_name=self._run_name)
+        run = mlflow.start_run(
+            experiment_id=experiment_id, run_name=self._run_name, nested=self._nested
+        )
         self._run_id = run.info.run_id
         return self
 
