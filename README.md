@@ -47,6 +47,9 @@ until Sprint 4.
 - `make sequences`: each transaction with the same user's previous `MAX_LEN` (default 32)
   strictly earlier transactions, as memory-mapped arrays under `gold/sequences/` with a
   PyTorch `Dataset`. See [ADR-0007](docs/adr/0007-sequence-dataset.md).
+- `src/fraudlens/models/transformer.py`: a Temporal Transformer written from `torch.nn`
+  primitives (feature embeddings, learned time-gap encoding, masked multi-head attention,
+  pre-norm blocks, `[CLS]` pooling). See [ADR-0008](docs/adr/0008-temporal-transformer.md).
 - `make train-lr`: logistic regression baseline (imputation, scaling, one-hot, balanced
   class weights).
 - `make train-lgbm`: LightGBM tuned with Optuna (`N_TRIALS`, default 50) on rolling time
@@ -68,6 +71,7 @@ src/fraudlens/
   core/            domain logic: features, splits, evaluation (no web/cache/tracking frameworks)
     ports/         Protocols the core needs: Clock, MetricsSink, Model, FeatureStore, ModelRegistry
     features/      the one feature module shared by training and serving
+  models/          sequence models in PyTorch (depend on core only)
   adapters/        port implementations: MLflow, Kaggle, Redis, ONNX Runtime
   api/             FastAPI scoring service
   training/        offline commands: data, splits, training, evaluation

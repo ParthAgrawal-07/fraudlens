@@ -119,10 +119,10 @@ root_package = "fraudlens"
 include_external_packages = true
 
 [[tool.importlinter.contracts]]
-name = "Core is framework-free (no FastAPI, Redis, MLflow or ONNX Runtime)"
+name = "Core is framework-free (no FastAPI, Redis, MLflow, ONNX Runtime or PyTorch)"
 type = "forbidden"
 source_modules = ["fraudlens.core"]
-forbidden_modules = ["fastapi", "redis", "mlflow", "onnxruntime", "kagglehub", "matplotlib"]
+forbidden_modules = ["fastapi", "redis", "mlflow", "onnxruntime", "kagglehub", "matplotlib", "torch"]
 allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
@@ -131,6 +131,15 @@ type = "forbidden"
 source_modules = ["fraudlens.core"]
 forbidden_modules = [
     "fraudlens.adapters", "fraudlens.api", "fraudlens.training", "fraudlens.bootstrap",
+]
+
+[[tool.importlinter.contracts]]
+name = "Models depend only on core and PyTorch"
+type = "forbidden"
+source_modules = ["fraudlens.models"]
+forbidden_modules = [
+    "fraudlens.adapters", "fraudlens.api", "fraudlens.training", "fraudlens.bootstrap",
+    "mlflow", "fastapi", "redis",
 ]
 
 [[tool.importlinter.contracts]]
