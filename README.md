@@ -75,6 +75,21 @@ until Sprint 4.
   model and with `make test-slow` on the registered model. See the
   [model card](docs/model_card.md).
 
+## Results so far
+
+First full run on IEEE-CIS (2026-12-16, Kaggle GPU), on the validation split of 56,669
+transactions with 1,870 frauds. The sequence models are the mean over three seeds.
+
+| Model | PR-AUC | Recall at 1% FPR | CPU latency p50 (ms) |
+|---|---|---|---|
+| LightGBM, tuned | 0.589 | 50.2% | 27.7 |
+| GRU | 0.516 | 44.5% | 1.4 |
+| Temporal Transformer | 0.462 | 39.2% | 2.1 |
+
+LightGBM leads on every slice; the findings, slices and caveats are in
+[docs/model_comparison.md](docs/model_comparison.md) and the model card in
+[docs/model_card.md](docs/model_card.md).
+
 ## Layout (hexagonal)
 
 ```
