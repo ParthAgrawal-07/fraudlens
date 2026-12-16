@@ -13,7 +13,7 @@ DATA_DIR ?= $(or $(FRAUDLENS_DATA_DIR),data)
 FIXTURE_DATA_DIR ?= build/fixture-data
 export FRAUDLENS_DATA_DIR := $(DATA_DIR)
 
-.PHONY: help install fmt lint typecheck arch test test-slow check docs-check data data-fixture splits eda eval-dummy features train-lr train-lgbm mlflow-ui clean
+.PHONY: help install fmt lint typecheck arch test test-slow check docs-check data data-fixture splits eda eval-dummy features train-lr train-lgbm shap-report mlflow-ui clean
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-14s %s\n", $$1, $$2}'
@@ -74,6 +74,9 @@ train-lr: ## Logistic regression baseline (run make features first): fit on trai
 N_TRIALS ?= 50
 train-lgbm: ## LightGBM tuned with Optuna (N_TRIALS, default 50) on rolling folds; refit, evaluate on val, register fraudlens-lgbm
 	$(RUN) python -m fraudlens.training.lgbm --n-trials $(N_TRIALS)
+
+shap-report: ## docs/shap.md and docs/img/shap_*.png from the registered fraudlens-lgbm (run make train-lgbm first)
+	$(RUN) python scripts/shap_report.py --data-dir $(DATA_DIR)
 
 mlflow-ui: ## Browse local MLflow runs at http://127.0.0.1:5000
 	$(RUN) mlflow ui --backend-store-uri sqlite:///mlruns/mlflow.db \

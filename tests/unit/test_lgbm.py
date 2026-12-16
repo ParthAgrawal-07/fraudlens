@@ -103,7 +103,8 @@ def test_model_adapter_mappings_unseen_categories_and_contributions(
     )
     assert np.isfinite(model.predict_frame(odd)).all()
 
-    contributions = model.contributions(head)
+    contributions = model.contributions_frame(head)
+    np.testing.assert_allclose(model.contributions(mapping), contributions)
     assert contributions.shape == (head.height, len(model.feature_names) + 1)
     log_odds = contributions.sum(axis=1)
     np.testing.assert_allclose(1 / (1 + np.exp(-log_odds)), model.predict_frame(head), rtol=1e-6)

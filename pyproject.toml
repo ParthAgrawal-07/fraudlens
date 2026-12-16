@@ -33,6 +33,7 @@ dev = [
     "pytest>=8.4",
     "pytest-cov>=6.0",
     "ruff>=0.14",
+    "shap>=0.46",
 ]
 
 [build-system]
@@ -80,7 +81,7 @@ enable_error_code = ["ignore-without-code", "redundant-expr", "truthy-bool"]
 plugins = ["pydantic.mypy"]
 
 [[tool.mypy.overrides]]
-module = ["mlflow", "mlflow.*", "kagglehub", "kagglehub.*", "sklearn", "sklearn.*", "pandas", "pandas.*", "lightgbm", "lightgbm.*", "optuna", "optuna.*"]
+module = ["mlflow", "mlflow.*", "kagglehub", "kagglehub.*", "sklearn", "sklearn.*", "pandas", "pandas.*", "lightgbm", "lightgbm.*", "optuna", "optuna.*", "shap", "shap.*"]
 ignore_missing_imports = true
 
 # ---------------------------------------------------------------- pytest

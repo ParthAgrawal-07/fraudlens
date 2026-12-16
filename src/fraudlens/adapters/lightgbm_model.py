@@ -96,8 +96,13 @@ class LightgbmModel:
     def predict_proba(self, features: FeatureColumns) -> FloatArray:
         return self.predict_frame(columns_to_frame(features, self._schema.inputs))
 
-    def contributions(self, frame: pl.DataFrame) -> FloatArray:
-        """TreeSHAP contributions in log-odds, one column per feature plus the bias last."""
+    def contributions(self, features: FeatureColumns) -> FloatArray:
+        """TreeSHAP contributions in log-odds, one column per feature plus the bias last.
+
+        Implements :class:`fraudlens.core.explain.Explainable`."""
+        return self.contributions_frame(columns_to_frame(features, self._schema.inputs))
+
+    def contributions_frame(self, frame: pl.DataFrame) -> FloatArray:
         values = self._booster.predict(self._schema.encode(frame), pred_contrib=True)
         return np.asarray(values, dtype=np.float64)
 
