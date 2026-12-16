@@ -53,6 +53,9 @@ class MlflowMetricsSink:
 
     def __enter__(self) -> Self:
         mlflow.set_tracking_uri(self._tracking_uri)
+        # models registered during the run go to the same store, even if this process
+        # loaded a model from another registry earlier (which sets the global registry URI)
+        mlflow.set_registry_uri(self._tracking_uri)
         client = MlflowClient(tracking_uri=self._tracking_uri)
         experiment = client.get_experiment_by_name(self._experiment_name)
         if experiment is None:
