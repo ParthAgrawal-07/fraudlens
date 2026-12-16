@@ -187,7 +187,7 @@ def tune(
     study_name: str,
 ) -> TuningResult:
     base = base_params(settings.seed, config.num_threads)
-    optuna.logging.set_verbosity(optuna.logging.WARNING)
+    optuna.logging.set_verbosity(optuna.logging.INFO)
     sampler = optuna.samplers.TPESampler(seed=settings.seed)
     study = optuna.create_study(
         direction="maximize",
