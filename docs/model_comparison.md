@@ -92,21 +92,22 @@ within this table. The training runs, histories and LightGBM trials are kept in
 5. **LightGBM is the slowest to serve; both sequence models are fast.** On one CPU
    thread, one transaction at a time, LightGBM takes 27.7 ms at the median and 32.5 ms at
    p99, the GRU 1.4 and 2.3 ms, the Transformer 2.1 and 2.5 ms. The fixture run traced most
-   of LightGBM's time to building a one-row Polars frame rather than to the trees, so
-   FL-16's serving path should encode features without a DataFrame. That split has not
-   been measured again on this data.
+   of LightGBM's time to building a one-row Polars frame rather than to the trees, so the
+   FL-18 scoring API should encode features without a DataFrame. That split has not been
+   measured again on this data.
 6. **LightGBM's scores are close to calibrated from 0.5 up and too low below it.** On
    validation, rows scored 0.1 to 0.2 (mean 0.14) are fraud 22.7% of the time, and rows
    under 0.1 (mean 0.005) 1.4% of the time; from 0.5 up, the fraud rate stays within about
    0.1 of the score. Brier score: 0.020 for LightGBM, 0.025 to 0.027 for the GRU and 0.028
-   to 0.032 for the Transformer. Scores need a calibration step before they are read as
-   probabilities.
+   to 0.032 for the Transformer. Scores need a calibration step (FL-15) before they are
+   read as probabilities.
 
 ## What this means and what is still open
 
-- LightGBM stays the model to serve. The GRU is the better of the two sequence models; a
-  Transformer would need more than these settings (longer training, a larger patience, or
-  a different history encoding) before it is worth another comparison.
+- LightGBM is the strongest single model. FL-15 plans to stack it with the Transformer;
+  on this data the GRU is the stronger and steadier sequence model, so it is the better
+  partner to try first. The Transformer would need more than these settings (longer
+  training, a larger patience or a different history encoding) to catch up.
 - Still to measure: LightGBM over more than one seed, the logistic regression baseline on
   this data version (`make train-lr`; not run on Kaggle), the slow behavioural tests on
   the registered model (`make test-slow`), and the test split (Sprint 4).
