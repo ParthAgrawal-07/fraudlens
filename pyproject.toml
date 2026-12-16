@@ -22,12 +22,14 @@ dependencies = [
     "pyarrow>=20",
     "pydantic>=2.10",
     "pydantic-settings>=2.10",
+    "redis>=8.2.1",
     "scikit-learn>=1.10.0",
     "torch>=2.9",
 ]
 
 [dependency-groups]
 dev = [
+    "fakeredis[lua]>=2.41.0",
     "hypothesis>=6.120",
     "import-linter>=2.3",
     "matplotlib>=3.11.2",
@@ -38,6 +40,7 @@ dev = [
     "pytest-cov>=6.0",
     "ruff>=0.14",
     "shap>=0.46",
+    "testcontainers[redis]>=4.15.0",
 ]
 
 [build-system]

@@ -88,6 +88,28 @@ until `make ensemble` scores it once.
   model and with `make test-slow` on the registered model. See the
   [model card](docs/model_card.md).
 
+## Online features
+
+Serving computes the same 12 features from Redis instead of Polars:
+`adapters/redis_features.py` implements the `OnlineFeatureEngine` protocol over the same
+`FeatureSpec` list, with sorted sets per card for the 1 h, 24 h and 7 d windows, running
+sums per card for the z-score and time since last, first-seen hashes for the new-device and
+new-address flags, label counts that only grow once a label is old enough
+(`event time + 7 days`), and a buffer of each card's last 16 transactions for the student.
+Reading features never changes state; recording the transaction and its label are separate
+calls made after scoring.
+
+- `make skew`: replays the first `SKEW_ROWS` (default 5,000) silver transactions through
+  the Redis at `FRAUDLENS_REDIS_URL` (default `redis://localhost:6379/0`; start one with
+  `docker run --rm -p 6379:6379 redis:7-alpine`) and checks every feature against the
+  offline engine: counts and flags exactly, the rest within 1e-6. Writes
+  `reports/skew.md` and fails on any mismatch. It uses its own key prefix
+  and deletes its keys afterwards.
+- `tests/integration/test_skew.py` runs the same check on the fixture and on random tables
+  with many same-instant transactions (fakeredis), and on 5,000 rows against a real Redis
+  in a Testcontainers container (skipped when Docker is not running). See
+  [ADR-0012](docs/adr/0012-redis-online-features.md).
+
 ## Results so far
 
 First full run on IEEE-CIS (2026-12-16, Kaggle GPU), on the validation split of 56,669
@@ -116,6 +138,7 @@ src/fraudlens/
   training/        offline commands: data, splits, training, evaluation
   bootstrap.py     composition root, the only place adapters are wired
 tests/unit         fast CPU tests
+tests/integration  Redis skew tests (fakeredis everywhere, a real Redis via Testcontainers)
 tests/fixtures     small synthetic data; tests never use the real dataset
 data/              downloaded and derived data (git-ignored)
 ```
