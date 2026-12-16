@@ -1,0 +1,214 @@
+{
+  "data_version": "be5409a833af",
+  "rows": 56669,
+  "frauds": 1870,
+  "max_fpr": 0.01,
+  "runs": [
+    {
+      "family": "lightgbm",
+      "name": "lightgbm",
+      "seed": null,
+      "source": "fraudlens-lgbm v1",
+      "pr_auc": 0.5888664774882728,
+      "recall_at_fpr": 0.5016042780748663,
+      "roc_auc": 0.9266492528406927,
+      "brier": 0.019692974317494803
+    },
+    {
+      "family": "transformer",
+      "name": "temporal-transformer-seed42",
+      "seed": 42,
+      "source": "checkpoints/temporal-transformer-seed42.pt",
+      "pr_auc": 0.48487705948270815,
+      "recall_at_fpr": 0.40748663101604277,
+      "roc_auc": 0.8837132845138573,
+      "brier": 0.028257641317839324
+    },
+    {
+      "family": "transformer",
+      "name": "temporal-transformer-seed43",
+      "seed": 43,
+      "source": "checkpoints/temporal-transformer-seed43.pt",
+      "pr_auc": 0.46293952755885825,
+      "recall_at_fpr": 0.3951871657754011,
+      "roc_auc": 0.8766792604143114,
+      "brier": 0.02862743243954053
+    },
+    {
+      "family": "transformer",
+      "name": "temporal-transformer-seed44",
+      "seed": 44,
+      "source": "checkpoints/temporal-transformer-seed44.pt",
+      "pr_auc": 0.4377070548868506,
+      "recall_at_fpr": 0.37272727272727274,
+      "roc_auc": 0.8722397935947346,
+      "brier": 0.03198844309881211
+    },
+    {
+      "family": "gru",
+      "name": "gru-seed42",
+      "seed": 42,
+      "source": "checkpoints/gru-seed42.pt",
+      "pr_auc": 0.5072363416382628,
+      "recall_at_fpr": 0.43529411764705883,
+      "roc_auc": 0.880858061444386,
+      "brier": 0.026849146741535195
+    },
+    {
+      "family": "gru",
+      "name": "gru-seed43",
+      "seed": 43,
+      "source": "checkpoints/gru-seed43.pt",
+      "pr_auc": 0.5256266392093559,
+      "recall_at_fpr": 0.45240641711229945,
+      "roc_auc": 0.8747884075717451,
+      "brier": 0.025395015476061877
+    },
+    {
+      "family": "gru",
+      "name": "gru-seed44",
+      "seed": 44,
+      "source": "checkpoints/gru-seed44.pt",
+      "pr_auc": 0.513820582116852,
+      "recall_at_fpr": 0.4475935828877005,
+      "roc_auc": 0.8735924471864265,
+      "brier": 0.0258385417955024
+    }
+  ],
+  "summary": [
+    {
+      "family": "lightgbm",
+      "runs": 1,
+      "pr_auc_mean": 0.5888664774882728,
+      "pr_auc_std": NaN,
+      "recall_mean": 0.5016042780748663,
+      "recall_std": NaN
+    },
+    {
+      "family": "gru",
+      "runs": 3,
+      "pr_auc_mean": 0.5155611876548236,
+      "pr_auc_std": 0.00931788827564762,
+      "recall_mean": 0.44509803921568625,
+      "recall_std": 0.008824879710863848
+    },
+    {
+      "family": "transformer",
+      "runs": 3,
+      "pr_auc_mean": 0.46184121397613903,
+      "pr_auc_std": 0.023604174481175896,
+      "recall_mean": 0.3918003565062389,
+      "recall_std": 0.01762543914150889
+    }
+  ],
+  "slices": [
+    {
+      "dimension": "history",
+      "band": "0",
+      "rows": 16997,
+      "frauds": 511,
+      "pr_auc": {
+        "lightgbm": 0.5272576647731819,
+        "gru": 0.4934961283331365,
+        "transformer": 0.4812489613515047
+      }
+    },
+    {
+      "dimension": "history",
+      "band": "1-5",
+      "rows": 22271,
+      "frauds": 773,
+      "pr_auc": {
+        "lightgbm": 0.5337021072070269,
+        "gru": 0.4467149537390931,
+        "transformer": 0.4677055565741553
+      }
+    },
+    {
+      "dimension": "history",
+      "band": "6-20",
+      "rows": 14017,
+      "frauds": 427,
+      "pr_auc": {
+        "lightgbm": 0.6848709280541808,
+        "gru": 0.5912053948628818,
+        "transformer": 0.42202217895809807
+      }
+    },
+    {
+      "dimension": "history",
+      "band": "21+",
+      "rows": 3384,
+      "frauds": 159,
+      "pr_auc": {
+        "lightgbm": 0.8985573749453377,
+        "gru": 0.6832023608309963,
+        "transformer": 0.4866836369170593
+      }
+    },
+    {
+      "dimension": "amount",
+      "band": "under $50",
+      "rows": 18319,
+      "frauds": 682,
+      "pr_auc": {
+        "lightgbm": 0.6863569897178861,
+        "gru": 0.6179073859280001,
+        "transformer": 0.5762319107607814
+      }
+    },
+    {
+      "dimension": "amount",
+      "band": "$50 to $200",
+      "rows": 28716,
+      "frauds": 799,
+      "pr_auc": {
+        "lightgbm": 0.5239856335520436,
+        "gru": 0.4550400115411102,
+        "transformer": 0.3892512091437285
+      }
+    },
+    {
+      "dimension": "amount",
+      "band": "$200 to $1,000",
+      "rows": 8819,
+      "frauds": 369,
+      "pr_auc": {
+        "lightgbm": 0.5528628200557066,
+        "gru": 0.4719839881111156,
+        "transformer": 0.417197433076644
+      }
+    },
+    {
+      "dimension": "amount",
+      "band": "$1,000 and over",
+      "rows": 815,
+      "frauds": 20,
+      "pr_auc": {
+        "lightgbm": 0.24417483364052484,
+        "gru": 0.16684682231118217,
+        "transformer": 0.07644837824722844
+      }
+    }
+  ],
+  "latency": [
+    {
+      "family": "lightgbm",
+      "samples": 300,
+      "p50_ms": 27.659622001010575,
+      "p99_ms": 32.53926213998056
+    },
+    {
+      "family": "gru",
+      "samples": 300,
+      "p50_ms": 1.3951364999229554,
+      "p99_ms": 2.278117060159275
+    },
+    {
+      "family": "transformer",
+      "samples": 300,
+      "p50_ms": 2.062782998109469,
+      "p99_ms": 2.525925200752681
+    }
+  ]
+}

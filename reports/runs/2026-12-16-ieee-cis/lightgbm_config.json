@@ -1,0 +1,9 @@
+{
+  "n_trials": 50,
+  "n_folds": 4,
+  "fold_gap_days": 7.0,
+  "max_rounds": 2000,
+  "early_stopping_rounds": 100,
+  "num_threads": 4,
+  "study_storage": null
+}
