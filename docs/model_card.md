@@ -1,8 +1,9 @@
 # Model card: fraudlens-lgbm
 
-A skeleton, filled in as the project goes. Numbers marked *to fill* come from the
-real-data run (`make data splits features train-lgbm shap-report`); none of the numbers
-below come from the 2,000-row fixture.
+Filled in as the project goes. The metrics come from the first full-data run on
+2026-12-16 ([GPU notebook](../notebooks/train_on_gpu.ipynb) on Kaggle, data version
+`be5409a833af`); numbers still marked *to fill* have not been run on the real data yet.
+None of the numbers below come from the 2,000-row fixture.
 
 ## Model details
 
@@ -10,17 +11,22 @@ below come from the 2,000-row fixture.
   per `make train-lgbm` run. Each version carries the booster, `feature_schema.json`
   (input columns and category levels) and a `data_version` tag.
 - **Type:** LightGBM gradient-boosted trees for binary classification; output is a fraud
-  score in [0, 1]. Not calibrated: up-weighting of the fraud class is a tuned choice.
+  score in [0, 1]. Not calibrated: up-weighting of the fraud class is a tuned choice. On
+  validation the scores track the fraud rate from 0.5 up but run low below it (rows
+  scored 0.1 to 0.2 are fraud 22.7% of the time).
 - **Training:** Optuna TPE search (50 trials, seed 42) on 4 rolling time folds of the
   training split, optimising mean PR-AUC with early stopping; refit on the whole training
-  split. See [ADR-0006](adr/0006-gradient-boosting-and-tuning.md).
+  split. See [ADR-0006](adr/0006-gradient-boosting-and-tuning.md). The 2026-12-16 run
+  chose 201 leaves, learning rate 0.036 and square-root class weights, with a mean fold
+  PR-AUC of 0.595 and 1,467 rounds; all 50 trials are in
+  [reports/runs/2026-12-16-ieee-cis](../reports/runs/2026-12-16-ieee-cis/).
 - **Inputs:** amount and row-local time features, card, address, e-mail and device fields,
   the `c`/`d` count and time-delta families, `m` match flags, and 12 point-in-time card
   history features ([ADR-0005](adr/0005-point-in-time-features.md)). The 339 anonymous
   `v` columns and the `id_*` identity columns are not used.
 - **Explanations:** `core/explain.explain` gives the top three reasons per transaction in
   plain words from TreeSHAP contributions; global report in [shap.md](shap.md).
-- **Owner:** Parth Agrawal. **Version of this card:** Sprint 2.
+- **Owner:** Parth Agrawal. **Version of this card:** Sprint 3.
 
 ## Intended use
 
@@ -42,8 +48,10 @@ below come from the 2,000-row fixture.
 - **Dataset:** IEEE-CIS Fraud Detection (Vesta), `train_transaction` joined with
   `train_identity`; 590,540 transactions, 3.50% fraud, about 6 months
   ([eda.md](eda.md), [ADR-0002](adr/0002-dataset-and-user-key.md)).
-- **Data version:** `7c985bfa01bf` for the dataset profiled in `eda.md`; each model
-  version records the version it was trained on.
+- **Data version:** `7c985bfa01bf` for the dataset profiled in `eda.md`; the registered
+  model from the 2026-12-16 run was trained on `be5409a833af` (438,125 training and
+  56,669 validation transactions). Each model version records the version it was trained
+  on.
 - **Split:** by time, 70 / 15 / 15 with 7-day gaps ([ADR-0003](adr/0003-time-based-splits.md)).
   The model trains on train, is tuned on folds of train, and is judged once on validation.
   Test is untouched until Sprint 4.
@@ -54,13 +62,21 @@ below come from the 2,000-row fixture.
 
 Headline metrics are PR-AUC and recall at 1% false-positive rate, never accuracy
 ([ADR-0004](adr/0004-metrics-and-cost-matrix.md)). Rows come from
-`reports/model_comparison.md`.
+`reports/model_comparison.md` and, for the sequence models, from
+[model_comparison.md](model_comparison.md) (mean over three seeds). The validation split
+has 56,669 transactions and 1,870 frauds.
 
 | Model | PR-AUC | ROC-AUC | Recall at 1% FPR | Net saving |
 |---|---|---|---|---|
 | Dummy (random scores) | 0.0389 (test, Sprint 1) | | | |
 | Logistic regression | *to fill* | *to fill* | *to fill* | *to fill* |
-| LightGBM, tuned | *to fill* | *to fill* | *to fill* | *to fill* |
+| LightGBM, tuned | 0.5889 | 0.9266 | 50.2% | 117,563 (41.6% of fraud amount) |
+| GRU (3 seeds) | 0.5156 ± 0.0093 | 0.8764 | 44.5% | 95,198 to 103,454 |
+| Temporal Transformer (3 seeds) | 0.4618 ± 0.0236 | 0.8775 | 39.2% | 81,965 to 91,985 |
+
+Precision at that threshold is 63.2% for LightGBM, so about one flagged transaction in
+three is legitimate. The model is weakest on amounts of $1,000 and over (PR-AUC 0.24, on
+20 frauds) and strongest for users with 21 or more earlier transactions (0.90).
 
 ## Behavioural tests
 
