@@ -56,6 +56,11 @@ until Sprint 4.
   PR-AUC. Checkpoints go to `checkpoints/` and to MLflow. `DEVICE=cuda` uses a GPU; see
   [the GPU notebook](notebooks/train_on_gpu.ipynb) to run on Kaggle or Colab, and
   [ADR-0009](docs/adr/0009-imbalance-loss-and-training-loop.md) for the loss.
+- `make compare`: the registered LightGBM against every GRU and Transformer checkpoint on
+  the validation split, with mean and spread over seeds, PR-AUC by history length and
+  amount band, and CPU latency per transaction. Tables go to
+  [docs/model_comparison.md](docs/model_comparison.md) (the findings there are written by
+  hand) and to MLflow.
 - `make train-lr`: logistic regression baseline (imputation, scaling, one-hot, balanced
   class weights).
 - `make train-lgbm`: LightGBM tuned with Optuna (`N_TRIALS`, default 50) on rolling time
