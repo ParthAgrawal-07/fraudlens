@@ -13,7 +13,7 @@ DATA_DIR ?= $(or $(FRAUDLENS_DATA_DIR),data)
 FIXTURE_DATA_DIR ?= build/fixture-data
 export FRAUDLENS_DATA_DIR := $(DATA_DIR)
 
-.PHONY: help install fmt lint typecheck arch test test-slow check docs-check data data-fixture splits eda eval-dummy features train-lr train-lgbm shap-report mlflow-ui clean
+.PHONY: help install fmt lint typecheck arch test test-slow check docs-check data data-fixture splits eda eval-dummy features sequences train-lr train-lgbm shap-report mlflow-ui clean
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-14s %s\n", $$1, $$2}'
@@ -67,6 +67,10 @@ eval-dummy: ## Random-score model through the evaluation harness (the floor to b
 
 features: ## Point-in-time features over silver -> DATA_DIR/gold/features_{train,val,test}.parquet
 	$(RUN) python -m fraudlens.training.features
+
+MAX_LEN ?= 32
+sequences: ## User histories (MAX_LEN earlier transactions, default 32) -> DATA_DIR/gold/sequences/ for the GRU and Transformer
+	$(RUN) python -m fraudlens.training.sequences --max-len $(MAX_LEN)
 
 train-lr: ## Logistic regression baseline (run make features first): fit on train, evaluate on val, log + comparison row
 	$(RUN) python -m fraudlens.training.baseline_lr

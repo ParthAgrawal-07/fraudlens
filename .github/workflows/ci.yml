@@ -70,6 +70,8 @@ jobs:
         run: make eval-dummy DATA_DIR=build/fixture-data FRAUDLENS_REPORTS_DIR=build/reports
       - name: make features on the fixture
         run: make features DATA_DIR=build/fixture-data
+      - name: make sequences on the fixture
+        run: make sequences DATA_DIR=build/fixture-data
       - name: make train-lr on the fixture
         run: make train-lr DATA_DIR=build/fixture-data FRAUDLENS_REPORTS_DIR=build/reports
       - name: make train-lgbm on the fixture (3 trials)
