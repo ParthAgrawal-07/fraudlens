@@ -2,8 +2,10 @@
 
 from fraudlens.adapters.kaggle_download import KagglehubDownloader
 from fraudlens.adapters.mlflow_sink import MlflowMetricsSink
+from fraudlens.adapters.redis_features import RedisOnlineFeatureEngine
 from fraudlens.adapters.system_clock import SystemClock
 from fraudlens.config import Settings
+from fraudlens.core.features import FeatureConfig
 from fraudlens.core.ports import Clock, RawDataDownloader
 
 
@@ -26,3 +28,12 @@ def build_metrics_sink(
 
 def build_downloader() -> RawDataDownloader:
     return KagglehubDownloader()
+
+
+def build_online_features(
+    settings: Settings, config: FeatureConfig | None = None, *, prefix: str | None = None
+) -> RedisOnlineFeatureEngine:
+    """The Redis online feature engine at ``FRAUDLENS_REDIS_URL`` (FL-17)."""
+    return RedisOnlineFeatureEngine.from_url(
+        settings.redis_url, config=config, prefix=prefix or settings.redis_prefix
+    )
