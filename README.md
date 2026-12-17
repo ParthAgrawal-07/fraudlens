@@ -62,7 +62,7 @@ until `make ensemble` scores it once.
   [docs/model_comparison.md](docs/model_comparison.md) (the findings there are written by
   hand) and to MLflow.
 - `make ensemble`: stacks LightGBM and a sequence model (`SEQUENCE_MODEL`, default
-  `transformer`) with a logistic regression fitted on the earlier half of validation,
+  `gru`, which beat the Transformer on IEEE-CIS) with a logistic regression fitted on the earlier half of validation,
   calibrates it (Platt or isotonic, whichever has the lower cross-validated Brier score)
   and sets the block and review thresholds on the later half, then scores the test split
   once into [reports/final_test.md](reports/final_test.md). Registered in MLflow as

@@ -208,10 +208,10 @@ def test_ensemble_run_fits_on_validation_and_reports_test_once(trained_copy: Pat
     spec = outcome.spec
     assert spec.meta.inputs == (ensemble.LGBM_INPUT, ensemble.SEQUENCE_INPUT, *ensemble.SIGNALS)
     assert spec.base_models[ensemble.LGBM_INPUT] == "fraudlens-lgbm v1"
-    assert spec.base_models[ensemble.SEQUENCE_INPUT] == "transformer seeds 1"
+    assert spec.base_models[ensemble.SEQUENCE_INPUT] == "gru seeds 1"
     assert 0 <= spec.bands.review_at <= spec.bands.block_at
     assert set(outcome.calibration.cv_brier) == {"platt", "isotonic"}
-    assert set(outcome.val_late) == {"lightgbm", "transformer", "ensemble"}
+    assert set(outcome.val_late) == {"lightgbm", "gru", "ensemble"}
     assert 0 <= outcome.test.brier <= 1
     assert outcome.model_version == "1"
 
@@ -249,15 +249,15 @@ def test_ensemble_run_fits_on_validation_and_reports_test_once(trained_copy: Pat
     assert reuse.data.tags["test_reuse"] == "true"
 
 
-def test_ensemble_can_stack_the_gru_instead(trained_copy: Path) -> None:
+def test_ensemble_can_stack_the_transformer_instead(trained_copy: Path) -> None:
     settings = workspace_settings(trained_copy)
     outcome = ensemble.run(
         settings,
-        ensemble.EnsembleConfig(sequence_model="gru", folds=3, device="cpu"),
+        ensemble.EnsembleConfig(sequence_model="transformer", folds=3, device="cpu"),
         use_mlflow=False,
     )
-    assert outcome.spec.base_models[ensemble.SEQUENCE_INPUT] == "gru seeds 1"
-    assert set(outcome.val_late) == {"lightgbm", "gru", "ensemble"}
+    assert outcome.spec.base_models[ensemble.SEQUENCE_INPUT] == "transformer seeds 1"
+    assert set(outcome.val_late) == {"lightgbm", "transformer", "ensemble"}
     assert outcome.run_id == ""
 
 
@@ -265,5 +265,5 @@ def test_missing_checkpoints_are_a_clear_error(trained_copy: Path) -> None:
     settings = workspace_settings(trained_copy).model_copy(
         update={"checkpoint_dir": trained_copy / "empty"}
     )
-    with pytest.raises(FileNotFoundError, match="make train-transformer"):
+    with pytest.raises(FileNotFoundError, match="make train-gru"):
         ensemble.run(settings, use_mlflow=False)

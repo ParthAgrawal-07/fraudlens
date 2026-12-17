@@ -1,8 +1,9 @@
 """``make ensemble``: stack LightGBM and a sequence model, calibrate, pick a threshold (FL-15).
 
 1. Score every split with the registered ``fraudlens-lgbm`` and the mean of the chosen
-   sequence model's seed checkpoints (``--sequence-model``, the Temporal Transformer by
-   default; the GRU is the other choice).
+   sequence model's seed checkpoints (``--sequence-model``, the GRU by default, which
+   scored higher than the Temporal Transformer on IEEE-CIS; the Transformer is the other
+   choice).
 2. Cut validation in time (:func:`fraudlens.core.ensemble.time_halves`). The earlier half
    fits a logistic-regression meta-model on the two base logits and a few raw signals.
 3. The later half compares Platt and isotonic calibration by time-blocked cross-validated
@@ -15,7 +16,7 @@
 5. Log everything to MLflow, register ``fraudlens-ensemble`` (the spec as JSON) and write
    the teacher scores for FL-16 to ``gold/ensemble/teacher_<split>.parquet``.
 
-Usage: ``python -m fraudlens.training.ensemble [--sequence-model transformer|gru]
+Usage: ``python -m fraudlens.training.ensemble [--sequence-model gru|transformer]
 [--lgbm-version latest] [--folds 5] [--allow-test-reuse] [--no-mlflow]``
 """
 
@@ -88,7 +89,7 @@ SPLITS = ("train", "val", "test")
 
 @dataclass(frozen=True)
 class EnsembleConfig:
-    sequence_model: ModelKind = "transformer"
+    sequence_model: ModelKind = "gru"
     lgbm_version: str = "latest"
     folds: int = 5
     meta_c: float = 1.0
@@ -525,7 +526,7 @@ def render_report(outcome: EnsembleOutcome, settings: Settings) -> str:
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--sequence-model", choices=MODEL_KINDS, default="transformer")
+    parser.add_argument("--sequence-model", choices=MODEL_KINDS, default="gru")
     parser.add_argument("--lgbm-version", default="latest")
     parser.add_argument("--folds", type=int, default=5)
     parser.add_argument("--meta-c", type=float, default=1.0)
