@@ -159,3 +159,30 @@ def trained_copy(trained_root: Path, tmp_path: Path) -> Path:
     target = tmp_path / "workspace"
     shutil.copytree(trained_root, target)
     return target
+
+
+@pytest.fixture(scope="session")
+def served_root(tmp_path_factory: pytest.TempPathFactory, trained_root: Path) -> Path:
+    """A copy of ``trained_root`` after ``make ensemble`` (GRU), ``make student`` (tiny, one
+    epoch) and ``make bundle``: the serving bundle is in ``bundle/``. Shared by the session:
+    tests must treat it as read-only."""
+    import shutil  # noqa: PLC0415
+
+    from fraudlens.models.student import StudentConfig  # noqa: PLC0415
+    from fraudlens.training import bundle, distill, ensemble  # noqa: PLC0415
+
+    root = tmp_path_factory.mktemp("served") / "workspace"
+    shutil.copytree(trained_root, root)
+    settings = workspace_settings(root).model_copy(update={"bundle_dir": root / "bundle"})
+    ensemble.run(settings, ensemble.EnsembleConfig(sequence_model="gru", folds=3, device="cpu"))
+    distill.run(
+        settings,
+        distill.DistillConfig(
+            student=StudentConfig(d_model=8, hidden=8, mlp_hidden=16),
+            epochs=1,
+            device="cpu",
+            latency_samples=5,
+        ),
+    )
+    bundle.run(settings, bundle.BundleConfig(rows=3000, check_rows=2000))
+    return root

@@ -13,7 +13,7 @@ DATA_DIR ?= $(or $(FRAUDLENS_DATA_DIR),data)
 FIXTURE_DATA_DIR ?= build/fixture-data
 export FRAUDLENS_DATA_DIR := $(DATA_DIR)
 
-.PHONY: help install fmt lint typecheck arch test test-slow check docs-check data data-fixture splits eda eval-dummy features sequences train-lr train-transformer train-gru train-lgbm compare ensemble student skew shap-report mlflow-ui clean
+.PHONY: help install fmt lint typecheck arch test test-slow check docs-check data data-fixture splits eda eval-dummy features sequences train-lr train-transformer train-gru train-lgbm compare ensemble student skew bundle serve image load-test shap-report mlflow-ui clean
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-14s %s\n", $$1, $$2}'
@@ -106,6 +106,26 @@ student: ## Distil the ensemble into a small ONNX model (run make ensemble first
 SKEW_ROWS ?= 5000
 skew: ## Replay the first SKEW_ROWS silver rows through Redis (FRAUDLENS_REDIS_URL) and compare with offline features -> reports/skew.md
 	$(RUN) python -m fraudlens.training.skew --rows $(SKEW_ROWS)
+
+BUNDLE_ROWS ?= 50000
+BUNDLE_FLAGS ?=
+bundle: ## Serving bundle for the API (run make student first): student ONNX, scaler, vocabularies, explanation surrogate -> bundle/
+	$(RUN) python -m fraudlens.training.bundle --rows $(BUNDLE_ROWS) $(BUNDLE_FLAGS)
+
+PORT ?= 8000
+WORKERS ?= 1
+serve: ## Run the scoring API on PORT against FRAUDLENS_REDIS_URL with the bundle in bundle/ (run make bundle first)
+	$(RUN) uvicorn fraudlens.bootstrap:build_app --factory --host 127.0.0.1 --port $(PORT) --workers $(WORKERS) --no-access-log
+
+IMAGE ?= fraudlens-api:dev
+image: ## Build the API image (slim, non-root) with bundle/ baked in
+	docker build -t $(IMAGE) .
+
+LOAD_HOST ?= http://127.0.0.1:$(PORT)
+LOAD_STEPS ?= 25 50 100 200 300 400
+LOAD_SECONDS ?= 30
+load-test: ## Step the load on a running API (LOAD_HOST) through LOAD_STEPS requests/second -> docs/perf/v1-load.md
+	$(RUN) python scripts/load_test.py --host $(LOAD_HOST) --rps $(LOAD_STEPS) --seconds $(LOAD_SECONDS) --data-dir $(DATA_DIR)
 
 shap-report: ## docs/shap.md and docs/img/shap_*.png from the registered fraudlens-lgbm (run make train-lgbm first)
 	$(RUN) python scripts/shap_report.py --data-dir $(DATA_DIR)

@@ -1,0 +1,243 @@
+"""The FastAPI scoring service (FL-18).
+
+``create_app`` takes a factory for the :class:`~fraudlens.core.scoring.ScoringService`
+and calls it once, at startup, so the model is loaded before the first request and never
+per request. The real factory lives in :mod:`fraudlens.bootstrap` (``build_app``), the one
+place that wires adapters; this package only knows the core.
+
+Routes are plain ``def``: ONNX Runtime and the Redis client block, so FastAPI runs them in
+its thread pool instead of on the event loop.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
+from typing import Any
+
+from fastapi import FastAPI, Request, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+from fraudlens.api.metrics import ApiMetrics
+from fraudlens.api.middleware import RequestContextMiddleware
+from fraudlens.api.problems import problem
+from fraudlens.api.schemas import (
+    HealthOut,
+    LabelIn,
+    LabelOut,
+    ReadyOut,
+    ScoreOut,
+    TransactionIn,
+)
+from fraudlens.core.features import (
+    FeatureStoreUnavailableError,
+    OutOfOrderEventError,
+    UnknownTransactionError,
+)
+from fraudlens.core.scoring import (
+    DuplicateTransactionError,
+    InvalidTransactionError,
+    ScoringService,
+)
+
+log = logging.getLogger("fraudlens.api")
+#: Seconds a client should wait before retrying when the feature store is down.
+RETRY_AFTER = "1"
+
+ServiceFactory = Callable[[], ScoringService]
+
+
+def create_app(service_factory: ServiceFactory, *, title: str = "FraudLens") -> FastAPI:
+    metrics = ApiMetrics()
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        service = service_factory()
+        app.state.service = service
+        bundle = service.bundle
+        metrics.model_info.labels(service.model_version, bundle.data_version).set(1)
+        log.info(
+            "model loaded",
+            extra={"model_version": service.model_version, "data_version": bundle.data_version},
+        )
+        yield
+        app.state.service = None
+
+    app = FastAPI(
+        title=title,
+        version="1",
+        summary="Real-time card fraud scoring with reasons.",
+        lifespan=lifespan,
+    )
+    app.state.service = None
+    app.state.metrics = metrics
+    app.add_middleware(RequestContextMiddleware, metrics=metrics)
+    _add_problem_handlers(app)
+
+    @app.post(
+        "/v1/score",
+        response_model=ScoreOut,
+        responses={
+            409: {"description": "Already scored, or older than the user's last event."},
+            422: {"description": "The transaction is not valid."},
+            503: {"description": "The feature store cannot be reached; retry."},
+        },
+    )
+    def score(transaction: TransactionIn, request: Request) -> ScoreOut:
+        service = _service(request)
+        result = service.score(transaction.to_event())
+        metrics.scores.labels(result.decision.value).inc()
+        metrics.probability.observe(result.fraud_probability)
+        for stage, ms in result.timings_ms.items():
+            metrics.stage.labels(stage).observe(ms / 1000)
+        log.info(
+            "scored",
+            extra={
+                "request_id": request.state.request_id,
+                "transaction_id": result.transaction_id,
+                "fraud_probability": round(result.fraud_probability, 6),
+                "decision": result.decision.value,
+                "model_version": result.model_version,
+            },
+        )
+        return ScoreOut.from_result(result, request.state.request_id)
+
+    @app.post(
+        "/v1/labels",
+        response_model=LabelOut,
+        responses={
+            404: {"description": "No transaction with this id was scored."},
+            503: {"description": "The feature store cannot be reached; retry."},
+        },
+    )
+    def label(body: LabelIn, request: Request) -> LabelOut:
+        recorded = _service(request).label(body.transaction_id, body.is_fraud)
+        metrics.labels.labels("recorded" if recorded else "already_labelled").inc()
+        log.info(
+            "label",
+            extra={
+                "request_id": request.state.request_id,
+                "transaction_id": body.transaction_id,
+                "is_fraud": body.is_fraud,
+                "labelled_at": body.labelled_at.isoformat(),
+                "recorded": recorded,
+            },
+        )
+        return LabelOut(
+            request_id=request.state.request_id,
+            transaction_id=body.transaction_id,
+            recorded=recorded,
+        )
+
+    @app.get("/health", response_model=HealthOut)
+    def health() -> HealthOut:
+        """Liveness: the process answers. Says nothing about the model or Redis."""
+        return HealthOut(status="ok")
+
+    @app.get("/ready", response_model=ReadyOut, responses={503: {"model": ReadyOut}})
+    def ready(request: Request) -> Any:
+        """Readiness: the model is loaded and Redis answers."""
+        service: ScoringService | None = request.app.state.service
+        redis = service is not None and service.ready()
+        body = ReadyOut(
+            status="ready" if redis else "not ready",
+            model=service is not None,
+            redis=redis,
+            model_version=service.model_version if service is not None else None,
+        )
+        return JSONResponse(body.model_dump(), status_code=200 if redis else 503)
+
+    @app.get("/metrics", include_in_schema=False)
+    def prometheus() -> Response:
+        return Response(generate_latest(metrics.registry), media_type=CONTENT_TYPE_LATEST)
+
+    return app
+
+
+def _service(request: Request) -> ScoringService:
+    service: ScoringService | None = request.app.state.service
+    if service is None:
+        raise FeatureStoreUnavailableError("the model is not loaded yet")
+    return service
+
+
+def _add_problem_handlers(app: FastAPI) -> None:
+    def request_id(request: Request) -> str | None:
+        return getattr(request.state, "request_id", None)
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid_request(request: Request, error: RequestValidationError) -> Response:
+        details = [
+            {
+                "loc": [str(part) for part in item.get("loc", ())],
+                "msg": item.get("msg", ""),
+                "type": item.get("type", ""),
+            }
+            for item in error.errors()
+        ]
+        return problem(
+            422,
+            "Invalid request",
+            slug="invalid-request",
+            detail="The body does not match the schema; see errors.",
+            instance=request.url.path,
+            request_id=request_id(request),
+            errors=details,
+        )
+
+    @app.exception_handler(StarletteHTTPException)
+    async def http_error(request: Request, error: StarletteHTTPException) -> Response:
+        return problem(
+            error.status_code,
+            _title(error.status_code),
+            detail=str(error.detail) if error.detail else None,
+            instance=request.url.path,
+            request_id=request_id(request),
+            headers=getattr(error, "headers", None),
+        )
+
+    domain: list[tuple[type[Exception], int, str, str]] = [
+        (InvalidTransactionError, 422, "invalid-transaction", "Invalid transaction"),
+        (DuplicateTransactionError, 409, "duplicate-transaction", "Transaction already scored"),
+        (OutOfOrderEventError, 409, "out-of-order", "Transaction older than the user's last"),
+        (UnknownTransactionError, 404, "unknown-transaction", "Unknown transaction"),
+        (FeatureStoreUnavailableError, 503, "feature-store-unavailable", "Service unavailable"),
+    ]
+    for error_type, status, slug, title in domain:
+        app.add_exception_handler(error_type, _domain_handler(status, slug, title, request_id))
+
+
+def _domain_handler(
+    status: int, slug: str, title: str, request_id: Callable[[Request], str | None]
+) -> Callable[[Request, Exception], Any]:
+    async def handle(request: Request, error: Exception) -> Response:
+        if status >= 500:
+            # The cause (host, port, driver message) goes to the log, not to the client.
+            log.warning("%s: %s", title, error, extra={"request_id": request_id(request)})
+            detail = "The feature store cannot be reached; retry shortly."
+        else:
+            detail = str(error.args[0] if error.args else error)
+        return problem(
+            status,
+            title,
+            slug=slug,
+            detail=detail,
+            instance=request.url.path,
+            request_id=request_id(request),
+            headers={"Retry-After": RETRY_AFTER} if status == 503 else None,
+        )
+
+    return handle
+
+
+def _title(status: int) -> str:
+    from http import HTTPStatus  # noqa: PLC0415 - only on the error path
+
+    try:
+        return HTTPStatus(status).phrase
+    except ValueError:
+        return "Error"

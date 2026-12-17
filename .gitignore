@@ -231,6 +231,7 @@ mlruns/
 checkpoints/
 mlartifacts/
 *.onnx
+/bundle/
 build/
 .hypothesis/
 node_modules/
