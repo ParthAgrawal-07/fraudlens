@@ -48,7 +48,8 @@ training-serving skew, and it has to be measured, not argued away.
    hash run as Lua scripts, so concurrent workers cannot interleave them.
 5. **Events of a card must arrive in time order.** An event older than the card's latest is
    rejected before anything is written (`OutOfOrderEventError`). The API stamps the event
-   time at arrival, so this only fires on replays fed out of order.
+   time at arrival, so this fires on replays fed out of order and when two requests for
+   one card race each other (ADR-0013 covers how clients avoid that).
 6. **Skew is a test and a command.** `core/features/skew.py` replays rows in production
    order (score, observe, label) and compares every value with `compute_features` on the
    same rows: counts and flags exactly, the rest within 1e-6. It runs on the fixture and

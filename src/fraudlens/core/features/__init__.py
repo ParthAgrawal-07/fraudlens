@@ -14,14 +14,26 @@ from fraudlens.core.features.definitions import (
     spec_by_name,
 )
 from fraudlens.core.features.offline import compute_features, required_columns
-from fraudlens.core.features.online import OnlineFeatureEngine
+from fraudlens.core.features.online import (
+    FeatureStoreUnavailableError,
+    HistoryItem,
+    OnlineFeatureEngine,
+    OutOfOrderEventError,
+    ServingFeatureEngine,
+    UnknownTransactionError,
+)
 
 __all__ = [
     "FEATURE_SPECS",
     "Aggregation",
     "FeatureConfig",
     "FeatureSpec",
+    "FeatureStoreUnavailableError",
+    "HistoryItem",
     "OnlineFeatureEngine",
+    "OutOfOrderEventError",
+    "ServingFeatureEngine",
+    "UnknownTransactionError",
     "compute_features",
     "feature_names",
     "required_columns",

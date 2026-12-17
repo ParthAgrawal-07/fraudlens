@@ -1,0 +1,38 @@
+# The scoring API with Redis for its online features (FL-18).
+#   make bundle && docker compose up --build
+#   curl -s localhost:8000/ready
+services:
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--save", "60", "1000", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    build:
+      context: .
+      args:
+        BUNDLE: ${BUNDLE:-bundle}
+    image: fraudlens-api:dev
+    environment:
+      FRAUDLENS_REDIS_URL: redis://redis:6379/0
+      FRAUDLENS_LOG_LEVEL: ${FRAUDLENS_LOG_LEVEL:-INFO}
+    ports:
+      - "8000:8000"
+    depends_on:
+      redis:
+        condition: service_healthy
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+
+volumes:
+  redis-data:

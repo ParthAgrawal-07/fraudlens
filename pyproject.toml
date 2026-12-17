@@ -8,30 +8,39 @@ license-files = ["LICENSE"]
 authors = [{ name = "Parth Agrawal" }]
 requires-python = ">=3.12,<3.13"
 dependencies = [
-    "kagglehub>=1.0.3",
-    "lightgbm>=4.6",
-    "mlflow>=3.18",
+    # serving: what the scoring API image installs (`uv sync --no-default-groups`)
+    "fastapi>=0.120",
     "numpy>=2.2",
-    "onnx>=1.23.2",
     "onnxruntime>=1.32.0",
-    "onnxscript>=0.7.2",
-    "optuna>=4.5",
-    "pandas>=2.2",
     "pandera[polars]>=0.36",
     "polars>=2.2",
-    "pyarrow>=20",
+    "prometheus-client>=0.23",
     "pydantic>=2.10",
     "pydantic-settings>=2.10",
     "redis>=8.2.1",
-    "scikit-learn>=1.10.0",
-    "torch>=2.9",
+    "uvicorn[standard]>=0.38",
 ]
 
 [dependency-groups]
+# training and evaluation; installed by default, left out of the serving image
+train = [
+    "kagglehub>=1.0.3",
+    "lightgbm>=4.6",
+    "mlflow>=3.18",
+    "onnx>=1.23.2",
+    "onnxscript>=0.7.2",
+    "optuna>=4.5",
+    "pandas>=2.2",
+    "pyarrow>=20",
+    "scikit-learn>=1.10.0",
+    "torch>=2.9",
+]
 dev = [
     "fakeredis[lua]>=2.41.0",
+    "httpx>=0.28",
     "hypothesis>=6.120",
     "import-linter>=2.3",
+    "locust>=2.40",
     "matplotlib>=3.11.2",
     "mypy>=1.18",
     "pre-commit>=4.0",
@@ -51,7 +60,7 @@ build-backend = "hatchling.build"
 packages = ["src/fraudlens"]
 
 [tool.uv]
-default-groups = ["dev"]
+default-groups = ["dev", "train"]
 
 # ---------------------------------------------------------------- ruff
 [tool.ruff]
@@ -155,3 +164,13 @@ name = "Adapters do not depend on driving layers"
 type = "forbidden"
 source_modules = ["fraudlens.adapters"]
 forbidden_modules = ["fraudlens.api", "fraudlens.training", "fraudlens.bootstrap"]
+
+[[tool.importlinter.contracts]]
+name = "The API knows only the core (adapters are wired in bootstrap)"
+type = "forbidden"
+source_modules = ["fraudlens.api"]
+forbidden_modules = [
+    "fraudlens.adapters", "fraudlens.training", "fraudlens.bootstrap", "fraudlens.models",
+    "redis", "onnxruntime", "mlflow", "torch",
+]
+allow_indirect_imports = true

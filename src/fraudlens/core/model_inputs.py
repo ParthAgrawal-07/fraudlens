@@ -15,6 +15,8 @@ import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
+import numpy as np
+import numpy.typing as npt
 import polars as pl
 
 from fraudlens.core.splits import EVENT_TIME
@@ -83,6 +85,31 @@ def add_row_features(frame: pl.DataFrame, *, time_col: str = EVENT_TIME) -> pl.D
         hour_of_day=pl.col(time_col).dt.hour().cast(pl.Float64),
         day_of_week=pl.col(time_col).dt.weekday().cast(pl.Float64),
     )
+
+
+_US_PER_HOUR = 3_600_000_000
+_US_PER_DAY = 24 * _US_PER_HOUR
+_EPOCH_WEEKDAY = 4  # 1970-01-01 was a Thursday; ISO weekdays run Monday 1 to Sunday 7
+
+
+def row_feature_arrays(
+    amount: npt.ArrayLike, time_us: npt.ArrayLike
+) -> dict[str, npt.NDArray[np.float64]]:
+    """:func:`add_row_features` for a handful of rows, in NumPy (the scoring API's path).
+
+    Building a Polars frame costs milliseconds per request, so serving computes the same
+    four values here. ``time_us`` is microseconds since the epoch, UTC. The training-serving
+    tests check that both give identical values (``round`` is half-to-even in both).
+    """
+    amounts = np.asarray(amount, dtype=np.float64)
+    micros = np.asarray(time_us, dtype=np.int64)
+    days = np.floor_divide(micros, _US_PER_DAY)
+    return {
+        "log_amount": np.log1p(amounts),
+        "amount_cents": np.round(amounts - np.floor(amounts), 3),
+        "hour_of_day": (np.floor_divide(micros, _US_PER_HOUR) % 24).astype(np.float64),
+        "day_of_week": ((days + _EPOCH_WEEKDAY - 1) % 7 + 1).astype(np.float64),
+    }
 
 
 def _family(columns: Sequence[str], pattern: re.Pattern[str]) -> list[str]:

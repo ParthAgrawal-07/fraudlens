@@ -17,13 +17,40 @@ compares the result with ``compute_features`` on the same table.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from datetime import datetime
-from typing import Protocol
+from typing import Any, Protocol
 
 from fraudlens.core.features.definitions import FeatureConfig, FeatureSpec
 from fraudlens.core.ports.models import FeatureValue
 
 Event = Mapping[str, FeatureValue | datetime]
+
+
+class OutOfOrderEventError(ValueError):
+    """An event is older than the latest event already observed for one of its entities."""
+
+
+class FeatureStoreUnavailableError(RuntimeError):
+    """The online feature store cannot be reached (the request can be retried later)."""
+
+
+class UnknownTransactionError(KeyError):
+    """A label names a transaction that was never observed (or whose record expired)."""
+
+
+@dataclass(frozen=True)
+class HistoryItem:
+    """One earlier transaction of an entity, as stored for the sequence student.
+
+    ``event`` holds the transaction's fields as JSON values (``event_time`` as ISO text)
+    and ``features`` the point-in-time features it was scored with.
+    """
+
+    transaction_id: int
+    event_time_us: int
+    event: dict[str, Any]
+    features: dict[str, float | None]
 
 
 class OnlineFeatureEngine(Protocol):
@@ -47,6 +74,34 @@ class OnlineFeatureEngine(Protocol):
         """Add a scored event to the entity state."""
         ...
 
-    def observe_label(self, transaction_id: int, is_fraud: bool) -> None:
-        """Record the confirmed label of an observed transaction."""
+    def observe_label(self, transaction_id: int, is_fraud: bool) -> bool:
+        """Record the confirmed label of an observed transaction.
+
+        Returns False when the transaction already had a label (the new one is ignored).
+        """
+        ...
+
+
+class ServingFeatureEngine(OnlineFeatureEngine, Protocol):
+    """What the scoring service needs on top of the skew-tested protocol (FL-18).
+
+    ``observe`` takes the features the event was scored with, so concurrent requests never
+    share state through the engine, and ``history`` returns the short per-user history the
+    FL-16 student reads.
+    """
+
+    def observe(self, event: Event, features: Mapping[str, float | None] | None = None) -> None:
+        """Add a scored event to the entity state (with the features it was scored with)."""
+        ...
+
+    def history(self, event: Event) -> list[HistoryItem]:
+        """The sequence entity's latest transactions strictly before ``event``, oldest first."""
+        ...
+
+    def is_observed(self, transaction_id: int) -> bool:
+        """Whether ``transaction_id`` was already observed (and its record is still kept)."""
+        ...
+
+    def ping(self) -> bool:
+        """Whether the backing store answers."""
         ...

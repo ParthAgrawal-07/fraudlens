@@ -16,7 +16,7 @@ the PyTorch ``Dataset`` lives in ``fraudlens.training.sequences``.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -143,6 +143,13 @@ class Vocabulary:
         """Number of embedding rows needed: padding, ``<unk>`` and every known value."""
         return len(self.ids) + 2
 
+    def encode_values(self, values: Iterable[str | None]) -> Int32Array:
+        """:meth:`encode` for a few Python values (the scoring API's path, no Polars)."""
+        ids = self.ids
+        return np.fromiter(
+            (ids.get(NULL_TOKEN if v is None else v, UNK_ID) for v in values), dtype=np.int32
+        )
+
     def encode(self, values: pl.Series) -> Int32Array:
         keyed = values.cast(pl.String).fill_null(NULL_TOKEN)
         mapping = pl.DataFrame(
@@ -193,7 +200,11 @@ class NumericScaler:
         return 2 * len(self.columns)
 
     def transform(self, frame: pl.DataFrame) -> Float32Array:
-        raw = _signed_log1p(_numeric_matrix(frame, self.columns))
+        return self.transform_array(_numeric_matrix(frame, self.columns))
+
+    def transform_array(self, values: npt.ArrayLike) -> Float32Array:
+        """:meth:`transform` on a ``(rows, len(columns))`` float matrix, NaN for missing."""
+        raw = _signed_log1p(np.asarray(values, dtype=np.float64))
         missing = np.isnan(raw)
         scaled = (raw - np.asarray(self.mean)) / np.asarray(self.std)
         scaled = np.where(missing, 0.0, scaled)

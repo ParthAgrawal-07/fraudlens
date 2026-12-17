@@ -28,3 +28,6 @@ class Settings(BaseSettings):
     false_alarm_cost: float = Field(default=5.0, ge=0)
     redis_url: str = "redis://localhost:6379/0"
     redis_prefix: str = "fraudlens"
+    bundle_dir: Path = Path("bundle")
+    redis_timeout_seconds: float = Field(default=0.5, gt=0)
+    log_level: str = "INFO"

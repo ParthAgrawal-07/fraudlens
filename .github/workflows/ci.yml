@@ -99,3 +99,27 @@ jobs:
         run: uv run python scripts/shap_report.py --data-dir build/fixture-data --docs-dir build/shap --synthetic
       - name: EDA report renders on the fixture
         run: uv run python scripts/eda.py --data-dir build/fixture-data --docs-dir build/eda --synthetic
+      - name: make bundle on the fixture (student, encoder state, surrogate)
+        run: make bundle BUNDLE_ROWS=5000 DATA_DIR=build/fixture-data FRAUDLENS_REPORTS_DIR=build/reports FRAUDLENS_CHECKPOINT_DIR=build/checkpoints FRAUDLENS_BUNDLE_DIR=build/bundle
+      - name: scoring API answers /ready and scores a transaction
+        env:
+          FRAUDLENS_BUNDLE_DIR: build/bundle
+          FRAUDLENS_REDIS_URL: redis://localhost:6379/1
+        run: |
+          make serve > build/api.log 2>&1 &
+          for _ in $(seq 30); do curl -fsS localhost:8000/ready && break; sleep 1; done
+          curl -fsS localhost:8000/ready
+          curl -fsS -X POST localhost:8000/v1/score -H 'content-type: application/json' \
+            -d '{"transaction_id": 1, "amount": 49.5, "user_key": "ci-user", "product_cd": "W"}' | tee build/score.json
+          python3 -c "import json; r = json.load(open('build/score.json')); assert r['decision'] in {'approve', 'review', 'block'}, r"
+      - name: API image builds and serves the fixture bundle
+        run: |
+          pkill -f "uvicorn fraudlens.bootstrap" || true
+          docker build --build-arg BUNDLE=build/bundle -t fraudlens-api:ci .
+          docker run -d --name api --network host -e FRAUDLENS_REDIS_URL=redis://localhost:6379/2 fraudlens-api:ci
+          for _ in $(seq 30); do curl -fsS localhost:8000/ready && break; sleep 1; done
+          docker exec api python -c "import importlib.util as u; assert not u.find_spec('torch') and not u.find_spec('mlflow')"
+          curl -fsS localhost:8000/ready
+      - name: API logs
+        if: always()
+        run: cat build/api.log || true; docker logs api || true

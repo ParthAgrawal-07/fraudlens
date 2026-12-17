@@ -110,6 +110,29 @@ calls made after scoring.
   in a Testcontainers container (skipped when Docker is not running). See
   [ADR-0012](docs/adr/0012-redis-online-features.md).
 
+## Scoring API
+
+`POST /v1/score` takes one transaction as a flat JSON object (the silver columns:
+`transaction_id`, `amount`, the entity keys and any feature columns; `event_time` is
+optional and defaults to now) and returns the fraud probability, the decision (approve,
+review or block), the top three reasons, the model version and a request ID.
+`POST /v1/labels` records a confirmed label. `/health`, `/ready` and `/metrics`
+(Prometheus) are for operations. Errors are RFC 9457 problem details.
+
+```bash
+make bundle                      # student, encoders and reason surrogate -> bundle/
+make serve                       # one worker on :8000 (WORKERS=2 for two); needs Redis
+curl -s localhost:8000/v1/score -H 'content-type: application/json' \
+  -d '{"transaction_id": 1, "amount": 49.5, "user_key": "u1", "product_cd": "W"}'
+docker compose up --build        # the API image (no training dependencies) with Redis
+make load-test                   # Locust at increasing rates -> docs/perf/v1-load.md
+```
+
+Reasons come from a ridge surrogate of the student's logit, whose fidelity is reported in
+`reports/bundle.md`; the design is in [ADR-0013](docs/adr/0013-scoring-api.md). On the
+fixture, p99 stays under 50 ms up to 100 requests/s on one worker and 300 on two, with
+Locust and Redis on the same 4 CPUs ([load test](docs/perf/v1-load.md)).
+
 ## Results so far
 
 First full run on IEEE-CIS (2026-12-16, Kaggle GPU), on the validation split of 56,669
@@ -134,11 +157,13 @@ src/fraudlens/
     features/      the one feature module shared by training and serving
   models/          sequence models in PyTorch (depend on core only)
   adapters/        port implementations: MLflow, Kaggle, Redis, ONNX Runtime
-  api/             FastAPI scoring service
+  api/             FastAPI scoring service (knows only the core; wired in bootstrap)
   training/        offline commands: data, splits, training, evaluation
   bootstrap.py     composition root, the only place adapters are wired
 tests/unit         fast CPU tests
 tests/integration  Redis skew tests (fakeredis everywhere, a real Redis via Testcontainers)
+tests/serving      scoring service, API, bundle and serving-equals-training tests
+tests/load         Locust load test for the scoring API
 tests/fixtures     small synthetic data; tests never use the real dataset
 data/              downloaded and derived data (git-ignored)
 ```
@@ -150,6 +175,7 @@ data/              downloaded and derived data (git-ignored)
 - [CLAUDE.md](CLAUDE.md): the rules every change follows
 - [Requirements](docs/requirements.md): functional and non-functional targets, each with a story
 - [Architecture overview](docs/architecture/overview.md), [data pipeline](docs/architecture/data-pipeline.md), [evaluation](docs/architecture/evaluation.md), [features](docs/architecture/features.md) and [ADRs](docs/adr)
+- [Scoring API load test](docs/perf/v1-load.md)
 - [Stand-up log](docs/standup.md)
 
 ## License

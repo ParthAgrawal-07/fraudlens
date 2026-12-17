@@ -32,13 +32,16 @@ from __future__ import annotations
 
 import json
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from functools import wraps
 from typing import Any, cast
 
 from redis import Redis
-from redis.exceptions import ResponseError
+from redis.exceptions import ConnectionError as RedisConnectionError
+from redis.exceptions import RedisError, ResponseError
+from redis.exceptions import TimeoutError as RedisTimeoutError
 from redis.typing import EncodableT, FieldT
 
 from fraudlens.core.features.definitions import (
@@ -49,8 +52,22 @@ from fraudlens.core.features.definitions import (
     feature_names,
 )
 from fraudlens.core.features.offline import KEY
-from fraudlens.core.features.online import Event
+from fraudlens.core.features.online import (
+    Event,
+    FeatureStoreUnavailableError,
+    HistoryItem,
+    OutOfOrderEventError,
+    UnknownTransactionError,
+)
 from fraudlens.core.splits import EVENT_TIME
+
+__all__ = [
+    "HistoryItem",
+    "OutOfOrderEventError",
+    "RedisOnlineFeatureEngine",
+    "UnknownTransactionError",
+    "to_micros",
+]
 
 #: Relative variance below which past amounts count as constant (as offline).
 _CONSTANT_EPS = 1e-12
@@ -147,10 +164,6 @@ return extra
 """
 
 
-class OutOfOrderEventError(ValueError):
-    """An event is older than the latest event already observed for one of its entities."""
-
-
 def to_micros(value: datetime) -> int:
     """Microseconds since the epoch; naive datetimes are taken as UTC."""
     if value.tzinfo is None:
@@ -175,16 +188,6 @@ def _json_value(value: object) -> object:
 
 
 @dataclass(frozen=True)
-class HistoryItem:
-    """One earlier transaction of an entity, as stored for the sequence student."""
-
-    transaction_id: int
-    event_time_us: int
-    event: dict[str, Any]
-    features: dict[str, float | None]
-
-
-@dataclass(frozen=True)
 class _Hist:
     """Running statistics of one entity as of a time ``t``."""
 
@@ -192,6 +195,20 @@ class _Hist:
     s: dict[str, float]
     ss: dict[str, float]
     previous_us: int | None
+
+
+def _reachable[**P, R](method: Callable[P, R]) -> Callable[P, R]:
+    """Turn "Redis cannot be reached" into the core's :class:`FeatureStoreUnavailableError`."""
+
+    @wraps(method)
+    def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
+        try:
+            return method(*args, **kwargs)
+        except (RedisConnectionError, RedisTimeoutError) as error:
+            msg = f"Redis is unavailable: {error}"
+            raise FeatureStoreUnavailableError(msg) from error
+
+    return wrapper
 
 
 class RedisOnlineFeatureEngine:
@@ -243,8 +260,18 @@ class RedisOnlineFeatureEngine:
         self._last: tuple[int, int, dict[str, float | None]] | None = None
 
     @classmethod
-    def from_url(cls, url: str, **kwargs: Any) -> RedisOnlineFeatureEngine:
-        return cls(Redis.from_url(url, decode_responses=True), **kwargs)
+    def from_url(
+        cls, url: str, *, socket_timeout: float | None = None, **kwargs: Any
+    ) -> RedisOnlineFeatureEngine:
+        """Connect to ``url``. ``socket_timeout`` (seconds) bounds every call, so a stuck
+        Redis fails fast instead of holding a request (serving sets it)."""
+        client = Redis.from_url(
+            url,
+            decode_responses=True,
+            socket_timeout=socket_timeout,
+            socket_connect_timeout=socket_timeout,
+        )
+        return cls(client, **kwargs)
 
     # ------------------------------------------------------------------ protocol
 
@@ -260,6 +287,7 @@ class RedisOnlineFeatureEngine:
     def client(self) -> Redis:
         return self._client
 
+    @_reachable
     def features(self, event: Event) -> dict[str, float | None]:
         """Values for ``event`` from state before its event time. Changes nothing."""
         t = self._time(event)
@@ -308,6 +336,7 @@ class RedisOnlineFeatureEngine:
         self._last = (self._id(event), t, values)
         return values
 
+    @_reachable
     def observe(self, event: Event, features: Mapping[str, float | None] | None = None) -> None:
         """Add a scored event to the state of each of its entities.
 
@@ -374,29 +403,33 @@ class RedisOnlineFeatureEngine:
             pipe.pexpire(key, self._state_ttl_ms)
         pipe.execute()
 
-    def observe_label(self, transaction_id: int, is_fraud: bool) -> None:
+    @_reachable
+    def observe_label(self, transaction_id: int, is_fraud: bool) -> bool:
         """Record a confirmed label; it counts from ``event time + label_delay`` on.
 
-        Raises ``KeyError`` for a transaction that was never observed (or whose record
-        expired after ``label_window``). A second label for the same transaction is ignored.
+        Returns False when the transaction already had a label (the second one is ignored).
+        Raises :class:`UnknownTransactionError` (a ``KeyError``) for a transaction that was
+        never observed, or whose record expired after ``label_window``.
         """
         record = self._client.hgetall(self._key("txn", transaction_id))
         if not record:
             msg = f"no observed transaction {transaction_id} (or its record expired)"
-            raise KeyError(msg)
+            raise UnknownTransactionError(msg)
         keys = [self._key("txn", transaction_id), self._key("pending", _ALL)]
         for spec in self._rates:
             value = record.get(f"e:{spec.entity}")
             if value is not None:
                 keys.append(self._key("pending", spec.entity, value))
         available = int(record["t"]) + self._delay_us
-        self._label_script(
+        recorded = self._label_script(
             keys=list(dict.fromkeys(keys)),
             args=[int(is_fraud), available, self._state_ttl_ms],
         )
+        return int(recorded) == 1
 
     # ------------------------------------------------------------------ extras
 
+    @_reachable
     def history(self, event: Event) -> list[HistoryItem]:
         """The sequence entity's last ``history`` transactions strictly before ``event``.
 
@@ -417,6 +450,21 @@ class RedisOnlineFeatureEngine:
             data = json.loads(payload)
             items.append(HistoryItem(int(txn), int(score), data["event"], data["features"]))
         return items
+
+    @_reachable
+    def is_observed(self, transaction_id: int) -> bool:
+        """Whether a transaction was observed and its label record is still kept.
+
+        Only engines with a target-rate spec keep that record; without one this is False.
+        """
+        return bool(self._rates) and bool(self._client.exists(self._key("txn", transaction_id)))
+
+    def ping(self) -> bool:
+        """Whether Redis answers (used by the API's readiness check)."""
+        try:
+            return bool(self._client.ping())
+        except RedisError:
+            return False
 
     def flush(self) -> int:
         """Delete every key under this engine's prefix; returns how many were deleted."""

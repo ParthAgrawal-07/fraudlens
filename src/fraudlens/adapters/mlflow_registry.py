@@ -99,3 +99,22 @@ class MlflowModelRegistry:
             folder = Path(self._client.download_artifacts(version.run_id, STUDENT_DIR, tmp))
             card: dict[str, Any] = json.loads((folder / "student.json").read_text())
             return OnnxModel((folder / "student.onnx").read_bytes()), card
+
+    def download_student(
+        self, name: str, version_or_alias: str, destination: Path
+    ) -> tuple[str, dict[str, Any]]:
+        """Copy ``student.onnx`` and ``student.json`` of a version into ``destination``.
+
+        Returns the resolved version number and the parsed card (FL-18's ``make bundle``).
+        """
+        version = self._client.get_model_version(name, self.resolve(name, version_or_alias))
+        if version.run_id is None:
+            msg = f"{name} version {version.version} has no source run"
+            raise LookupError(msg)
+        destination.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(self._client.download_artifacts(version.run_id, STUDENT_DIR, tmp))
+            for file in ("student.onnx", "student.json"):
+                (destination / file).write_bytes((folder / file).read_bytes())
+        card: dict[str, Any] = json.loads((destination / "student.json").read_text())
+        return str(version.version), card

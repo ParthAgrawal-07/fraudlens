@@ -1,0 +1,10 @@
+# Only pyproject.toml, uv.lock, README.md, LICENSE, src/ and the bundle folder are needed.
+*
+!pyproject.toml
+!uv.lock
+!README.md
+!LICENSE
+!src/
+!bundle/
+!build/bundle/
+**/__pycache__
