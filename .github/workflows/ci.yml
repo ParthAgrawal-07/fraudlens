@@ -90,7 +90,7 @@ jobs:
       - name: make compare on the fixture (LightGBM vs GRU vs Transformer)
         run: make compare DATA_DIR=build/fixture-data FRAUDLENS_REPORTS_DIR=build/reports FRAUDLENS_CHECKPOINT_DIR=build/checkpoints COMPARE_OUTPUT=build/model_comparison.md DATA_LABEL="synthetic fixture"
       - name: make ensemble on the fixture (stack, calibrate, thresholds, test once)
-        run: make ensemble SEQUENCE_MODEL=gru DEVICE=cpu DATA_DIR=build/fixture-data FRAUDLENS_REPORTS_DIR=build/reports FRAUDLENS_CHECKPOINT_DIR=build/checkpoints
+        run: make ensemble DEVICE=cpu DATA_DIR=build/fixture-data FRAUDLENS_REPORTS_DIR=build/reports FRAUDLENS_CHECKPOINT_DIR=build/checkpoints
       - name: make student on the fixture (distil, export to ONNX, parity check)
         run: make student STUDENT_EPOCHS=1 DEVICE=cpu DATA_DIR=build/fixture-data FRAUDLENS_REPORTS_DIR=build/reports FRAUDLENS_CHECKPOINT_DIR=build/checkpoints STUDENT_FLAGS="--latency-samples 50"
       - name: make skew on the fixture (replay through Redis, compare with offline features)

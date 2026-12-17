@@ -93,7 +93,7 @@ DATA_LABEL ?= IEEE-CIS
 compare: ## LightGBM vs GRU vs Transformer on val: every seed, slices, CPU latency -> COMPARE_OUTPUT
 	$(RUN) python -m fraudlens.training.compare --output $(COMPARE_OUTPUT) --data-label "$(DATA_LABEL)"
 
-SEQUENCE_MODEL ?= transformer
+SEQUENCE_MODEL ?= gru
 ENSEMBLE_FLAGS ?=
 ensemble: ## Stack LightGBM + SEQUENCE_MODEL on val, calibrate, pick thresholds, report test ONCE -> reports/final_test.md
 	$(RUN) python -m fraudlens.training.ensemble --sequence-model $(SEQUENCE_MODEL) --device $(DEVICE) $(ENSEMBLE_FLAGS)

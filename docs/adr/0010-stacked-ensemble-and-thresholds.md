@@ -30,8 +30,9 @@ and the test split must stay untouched until one final evaluation.
    `device_fraud_rate`). Missing signals take the fitted mean, so they add nothing.
    Sequence scores are the mean probability over every seed checkpoint.
 3. **The sequence model is a setting** (`--sequence-model`, `make ensemble
-   SEQUENCE_MODEL=gru`). The plan names the Transformer, which stays the default; on the
-   real data the GRU scored higher, so the choice is left to the owner.
+   SEQUENCE_MODEL=transformer`). The plan names the Transformer, but on the real data
+   the GRU scored higher (PR-AUC 0.516 ± 0.009 against 0.462 ± 0.024 over three seeds),
+   so the owner chose the GRU as the default on 2026-12-17.
 4. **Calibration:** Platt scaling and isotonic regression are both fitted on the meta
    logit; the one with the lower Brier score in time-blocked cross-validation over the
    later half (5 contiguous blocks) is kept and refitted on all of it. Ties go to Platt.
