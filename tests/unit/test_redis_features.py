@@ -216,3 +216,24 @@ def test_flush_deletes_only_its_own_prefix(client: fakeredis.FakeRedis) -> None:
 def test_naive_times_are_utc() -> None:
     assert to_micros(datetime(1970, 1, 1, 0, 0, 1))  # noqa: DTZ001 - naive on purpose == 1_000_000
     assert to_micros(T0) == int(T0.timestamp()) * 1_000_000
+
+
+def test_scoring_snapshot_uses_no_script_preflight(engine, client, monkeypatch):
+    pipe = client.pipeline(transaction=True)
+
+    def unexpected_preflight():
+        pytest.fail("the read pipeline requested an extra Redis round trip")
+
+    monkeypatch.setattr(pipe, "load_scripts", unexpected_preflight)
+    monkeypatch.setattr(client, "pipeline", lambda **_kwargs: pipe)
+    snapshot, history = engine.snapshot(_event(1, 0))
+    assert snapshot["user_txn_count_1h"] == 0
+    assert history == []
+
+
+def test_large_history_keeps_exact_window_totals(engine, client):
+    now = to_micros(T0)
+    client.zadd("t:win:user_key:u1", {f"{i:020d}|[1.5]": now - i - 1 for i in range(10_001)})
+    values, _ = engine.snapshot(_event(11_000, 0))
+    assert values["user_txn_count_1h"] == 10_001
+    assert values["user_amount_sum_7d"] == 15_001.5

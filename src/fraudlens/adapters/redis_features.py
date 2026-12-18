@@ -304,7 +304,6 @@ class RedisOnlineFeatureEngine:
         self._hist = self._group(Aggregation.ZSCORE, Aggregation.SECONDS_SINCE_LAST)
         self._rates = [s for s in self._specs if s.aggregation is Aggregation.TARGET_RATE]
         self._new = [s for s in self._specs if s.aggregation is Aggregation.IS_NEW]
-        self._reduce = client.register_script(_WINDOW_SCRIPT)
         self._commit = client.register_script(_COMMIT_SCRIPT)
         self._label_script = client.register_script(_LABEL_SCRIPT)
         self._last: ContextVar[tuple[Event, _Snapshot] | None] = ContextVar("last", default=None)
@@ -420,7 +419,9 @@ class RedisOnlineFeatureEngine:
                 args: list[int | str] = [t - longest, f"({t}"]
                 for spec in specs:
                     args.extend([t - self._window_us(spec), "sum" if spec.source else "count"])
-                self._reduce(keys=[key], args=args, client=pipe)
+                # A registered script adds a SCRIPT EXISTS call before every MULTI.
+                # EVAL keeps the small reducer in the one transactional read.
+                pipe.eval(_WINDOW_SCRIPT, 1, key, *args)
                 plan.append(("reduced", entity))
             else:
                 pipe.zrangebyscore(key, t - longest, f"({t}", withscores=True)
