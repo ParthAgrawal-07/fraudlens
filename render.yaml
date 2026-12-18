@@ -1,0 +1,51 @@
+# Render Blueprint for the FraudLens demo (FL-22, ADR-0018).
+#
+# Both services are on Render's free plan; nothing here costs money. Render asks you to
+# confirm the plan when you create the Blueprint. Switching the API to the paid Starter
+# instance for placement season is a manual change (plan: starter), not part of this file.
+#
+# The API runs the image that .github/workflows/release.yml builds from a GitHub release
+# (code at the release tag + the model bundle attached to the release) and pushes to
+# GHCR. Image-backed services do not redeploy on their own: the release workflow calls
+# the service's deploy hook (GitHub secret RENDER_DEPLOY_HOOK_URL) with the new tag.
+# No secrets live in this file.
+services:
+  - type: web
+    name: fraudlens-api
+    runtime: image
+    plan: free
+    region: singapore
+    image:
+      url: ghcr.io/parthagrawal-07/fraudlens-api:latest
+    healthCheckPath: /ready
+    envVars:
+      - key: PORT
+        value: "8000"
+      - key: FRAUDLENS_REDIS_URL
+        fromService:
+          type: keyvalue
+          name: fraudlens-features
+          property: connectionString
+      # Give the demo customers a short past on every start: the free Key Value keeps
+      # data in memory only, so a restart can wipe it (acceptable for a demo).
+      - key: FRAUDLENS_SEED_DEMO
+        value: "true"
+      # The free Key Value has little memory; keep the drift score log short.
+      - key: FRAUDLENS_SCORE_LOG_MAXLEN
+        value: "2000"
+      - key: FRAUDLENS_REDIS_TIMEOUT_SECONDS
+        value: "1.0"
+      - key: FRAUDLENS_LOG_LEVEL
+        value: INFO
+      # One ONNX Runtime thread: the free instance has a fraction of one CPU.
+      - key: OMP_NUM_THREADS
+        value: "1"
+
+  - type: keyvalue
+    name: fraudlens-features
+    plan: free
+    region: singapore
+    # Reachable only from services in this Render workspace, never from the internet.
+    ipAllowList: []
+    # Online feature state is the data here; never evict it silently.
+    maxmemoryPolicy: noeviction

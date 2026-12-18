@@ -13,7 +13,7 @@ DATA_DIR ?= $(or $(FRAUDLENS_DATA_DIR),data)
 FIXTURE_DATA_DIR ?= build/fixture-data
 export FRAUDLENS_DATA_DIR := $(DATA_DIR)
 
-.PHONY: help install fmt lint typecheck arch test test-slow check docs-check data data-fixture splits eda eval-dummy features sequences train-lr train-transformer train-gru train-lgbm compare ensemble ensemble-check student skew bundle serve image load-test replay drift retrain ab-analysis promote monitoring shap-report mlflow-ui clean
+.PHONY: help install fmt lint typecheck arch test test-slow check docs-check data data-fixture splits eda eval-dummy features sequences train-lr train-transformer train-gru train-lgbm compare ensemble ensemble-check student skew bundle serve image load-test replay drift retrain ab-analysis promote release-bundle probe monitoring shap-report mlflow-ui clean
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-14s %s\n", $$1, $$2}'
@@ -124,6 +124,18 @@ serve: ## Run the scoring API on PORT against FRAUDLENS_REDIS_URL with the bundl
 IMAGE ?= fraudlens-api:dev
 image: ## Build the API image (slim, non-root) with bundle/ baked in
 	docker build -t $(IMAGE) .
+
+release-bundle: ## Pack the serving bundle for a GitHub release (FL-22) -> build/fraudlens-bundle.tar.gz
+	@test -f $(or $(FRAUDLENS_BUNDLE_DIR),bundle)/bundle.json || { echo "no bundle in $(or $(FRAUDLENS_BUNDLE_DIR),bundle)/: run make bundle first"; exit 2; }
+	mkdir -p build
+	tar -czf build/fraudlens-bundle.tar.gz --exclude=./candidate -C $(or $(FRAUDLENS_BUNDLE_DIR),bundle) .
+	@echo "build/fraudlens-bundle.tar.gz: attach it to a release, e.g. gh release create v0.5.0 build/fraudlens-bundle.tar.gz"
+
+PROBE_URL ?=
+PROBE_REQUESTS ?= 100
+probe: ## Cold start and p50/p99 of a deployed API from this machine (FL-22): make probe PROBE_URL=https://... -> reports/render_probe.md
+	@test -n "$(PROBE_URL)" || { echo "set PROBE_URL, e.g. make probe PROBE_URL=https://fraudlens-api.onrender.com"; exit 2; }
+	$(RUN) python scripts/probe.py --url $(PROBE_URL) --requests $(PROBE_REQUESTS)
 
 LOAD_HOST ?= http://127.0.0.1:$(PORT)
 LOAD_STEPS ?= 25 50 100 200 300 400

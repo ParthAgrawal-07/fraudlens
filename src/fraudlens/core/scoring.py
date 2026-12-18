@@ -26,7 +26,7 @@ from __future__ import annotations
 import logging
 import math
 import time
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -36,7 +36,7 @@ import numpy as np
 from fraudlens.core.abtest import CONTROL, TREATMENT, Arm, assign_arm
 from fraudlens.core.ensemble import Decision
 from fraudlens.core.explain import Reason, top_reasons
-from fraudlens.core.features import ServingFeatureEngine
+from fraudlens.core.features import OutOfOrderEventError, ServingFeatureEngine
 from fraudlens.core.ports import Clock, ScoreLog, TensorModel
 from fraudlens.core.serving import ServingBundle, StudentEncoder, to_micros
 from fraudlens.core.splits import EVENT_TIME
@@ -124,6 +124,39 @@ class ScoringService:
     def ready(self) -> bool:
         """The model is loaded (it is, once constructed) and the feature store answers."""
         return self.engine.ping()
+
+    def warm_up(self) -> None:
+        """Run every model once on an empty request, so the first real one is not slow.
+
+        Reads and writes nothing in the feature store (FL-22: a cold start on a small
+        instance otherwise pays ONNX Runtime's first-run cost on a user's request).
+        """
+        event = self._event({"transaction_id": 0, "amount": 1.0})
+        features: dict[str, float | None] = {spec.name: None for spec in self.engine.specs}
+        encoded = self.encoder.encode([], event, features, to_micros(event[EVENT_TIME]))
+        self.model.predict_tensors(encoded.inputs)
+        if self.candidate is not None:
+            self.candidate.predict_tensors(encoded.inputs)
+        self.bundle.surrogate.contributions(encoded.current_numeric, encoded.current_categorical)
+
+    def seed(self, transactions: Iterable[Mapping[str, Any]]) -> int:
+        """Add past transactions to the online state without scoring or logging them.
+
+        For a demo after a cold start (FL-22). Transactions already recorded, or older than
+        their user's last event, are skipped, so seeding twice is harmless. Returns how
+        many were added.
+        """
+        added = 0
+        for transaction in transactions:
+            event = self._event(transaction)
+            if self.engine.is_observed(int(event["transaction_id"])):
+                continue
+            try:
+                self.engine.observe(event, self.engine.features(event))
+            except OutOfOrderEventError:
+                continue
+            added += 1
+        return added
 
     # ------------------------------------------------------------------ score
 

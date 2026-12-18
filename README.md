@@ -143,6 +143,39 @@ Reasons come from a ridge surrogate of the student's logit, whose fidelity is re
 fixture, p99 stays under 50 ms up to 100 requests/s on one worker and 300 on two, with
 Locust and Redis on the same 4 CPUs ([load test](docs/perf/v1-load.md)).
 
+## Live demo on Render
+
+Public URL: **not deployed yet**. After the first deploy, put the address here (for
+example `https://fraudlens-api.onrender.com`). The page at `/` has a form that scores a
+transaction for one of three demo customers, plus curl examples. The free instance
+sleeps after 15 minutes idle, so the first request after a pause is slow.
+
+```bash
+curl -s -X POST https://fraudlens-api.onrender.com/v1/score \
+  -H 'content-type: application/json' \
+  -d '{"transaction_id": 123456789, "amount": 49.99, "user_key": "demo-burst"}'
+```
+
+The demo customers (`demo-regular`, `demo-big-spender`, `demo-burst`) get a short
+invented past whenever the API starts with `FRAUDLENS_SEED_DEMO=true`, so their scores read
+real online features ([core/demo.py](src/fraudlens/core/demo.py)).
+
+How it is deployed ([ADR-0018](docs/adr/0018-hosting-on-render.md)): `render.yaml` is a
+Render Blueprint with the API (image from GHCR, health check `/ready`) and a free Key Value
+for online features, both on the free plan. A GitHub release ships a model:
+
+```bash
+make bundle && make release-bundle               # -> build/fraudlens-bundle.tar.gz
+gh release create v0.5.0 build/fraudlens-bundle.tar.gz --title v0.5.0 --notes "..."
+# .github/workflows/release.yml builds and smoke-tests the image, pushes
+# ghcr.io/<owner>/fraudlens-api:v0.5.0 and :latest, and calls the Render deploy hook
+make probe PROBE_URL=https://fraudlens-api.onrender.com   # cold start, p50/p99 -> reports/render_probe.md
+```
+
+First-time setup, once: make the `fraudlens-api` package on GHCR public, create the
+Blueprint from `render.yaml` in the Render dashboard (free plans), and save the API
+service's deploy hook URL as the `RENDER_DEPLOY_HOOK_URL` repository secret.
+
 ## Replay and drift injection
 
 `make replay` sends the test split to a running API in event-time order at a set rate
@@ -232,6 +265,8 @@ tests/serving      scoring service, API, bundle and serving-equals-training test
 tests/load         Locust load test for the scoring API
 scripts/replay.py  traffic replay with an optional velocity attack (make replay)
 scripts/ab_analysis.py  champion vs candidate recall per A/B arm (make ab-analysis)
+scripts/probe.py   cold start and latency of the deployed API (make probe)
+render.yaml        Render Blueprint for the hosted demo (free plan)
 monitoring/        Prometheus config, alert rules and the Grafana dashboard (make monitoring)
 tests/fixtures     small synthetic data; tests never use the real dataset
 data/              downloaded and derived data (git-ignored)

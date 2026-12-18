@@ -1,8 +1,11 @@
 # syntax=docker/dockerfile:1.7
-# FraudLens scoring API (FL-18): serving dependencies only, non-root, model baked in.
+# FraudLens scoring API (FL-18, FL-22): serving dependencies only, non-root, model baked in.
 #
 #   make bundle && make image                  # bundle/ from the MLflow registry
 #   docker build --build-arg BUNDLE=build/bundle -t fraudlens-api .   # any other bundle folder
+#
+# The release workflow (.github/workflows/release.yml) builds this image with the bundle
+# attached to a GitHub release and pushes it to GHCR for Render (FL-22, ADR-0018).
 #
 # The image holds no training stack (PyTorch, LightGBM, MLflow, the Kaggle client): the
 # lock file's `train` and `dev` groups are left out with --no-default-groups.
@@ -39,6 +42,7 @@ ENV PATH=/opt/venv/bin:$PATH \
 WORKDIR /app
 USER 10001:10001
 EXPOSE 8000
+# PORT: Render (FL-22) and other hosts set it; 8000 otherwise.
 HEALTHCHECK --interval=10s --timeout=3s --start-period=20s --retries=3 \
-    CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
-CMD ["uvicorn", "fraudlens.bootstrap:build_app", "--factory", "--host", "0.0.0.0", "--port", "8000", "--no-access-log", "--timeout-graceful-shutdown", "10"]
+    CMD ["python", "-c", "import os, urllib.request; urllib.request.urlopen(f\"http://127.0.0.1:{os.environ.get('PORT', '8000')}/health\", timeout=2)"]
+CMD ["sh", "-c", "exec uvicorn fraudlens.bootstrap:build_app --factory --host 0.0.0.0 --port \"${PORT:-8000}\" --no-access-log --timeout-graceful-shutdown 10"]
