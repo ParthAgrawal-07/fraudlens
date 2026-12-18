@@ -8,6 +8,7 @@ build them, and importing this module never needs them.
 from __future__ import annotations
 
 import json
+import logging
 from typing import TYPE_CHECKING
 
 from fraudlens.adapters.onnx_model import OnnxModel
@@ -15,7 +16,8 @@ from fraudlens.adapters.redis_features import RedisOnlineFeatureEngine
 from fraudlens.adapters.redis_score_log import RedisScoreLog
 from fraudlens.adapters.system_clock import SystemClock
 from fraudlens.config import Settings
-from fraudlens.core.features import FeatureConfig
+from fraudlens.core.demo import demo_transactions
+from fraudlens.core.features import FeatureConfig, FeatureStoreUnavailableError
 from fraudlens.core.ports import Clock, RawDataDownloader
 from fraudlens.core.scoring import ScoringService
 from fraudlens.core.serving import ServingBundle
@@ -24,6 +26,9 @@ if TYPE_CHECKING:
     from fastapi import FastAPI
 
     from fraudlens.adapters.mlflow_sink import MlflowMetricsSink
+
+
+log = logging.getLogger("fraudlens.bootstrap")
 
 
 def build_clock() -> Clock:
@@ -145,4 +150,22 @@ def build_app(settings: Settings | None = None) -> FastAPI:
 
     resolved = settings or Settings()
     configure_logging(resolved.log_level)
-    return create_app(lambda: build_scoring_service(resolved))
+    return create_app(lambda: start_scoring_service(resolved))
+
+
+def start_scoring_service(settings: Settings) -> ScoringService:
+    """Build the scoring service, warm its models and, when asked, seed the demo customers.
+
+    Seeding needs Redis; if Redis is not up yet the API still starts (``/ready`` says 503
+    until it is) and the demo customers simply start with no history (FL-22).
+    """
+    service = build_scoring_service(settings)
+    service.warm_up()
+    if settings.seed_demo:
+        try:
+            added = service.seed(demo_transactions(service.clock.now()))
+        except FeatureStoreUnavailableError:
+            log.warning("demo customers not seeded: the feature store cannot be reached")
+        else:
+            log.info("demo customers seeded", extra={"transactions": added})
+    return service

@@ -41,4 +41,7 @@ class Settings(BaseSettings):
     candidate_dir: Path | None = None
     ab_treatment_share: float = Field(default=0.0, ge=0, le=1)
     ab_salt: str = "fraudlens-ab"
+    # FL-22: on startup, give the demo customers (core/demo.py) a short past, for a hosted
+    # demo whose in-memory Redis may have been wiped.
+    seed_demo: bool = False
     log_level: str = "INFO"

@@ -18,10 +18,11 @@ from typing import Any
 
 from fastapi import FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from fraudlens.api.landing import landing_page
 from fraudlens.api.metrics import ApiMetrics
 from fraudlens.api.middleware import RequestContextMiddleware
 from fraudlens.api.problems import problem
@@ -135,6 +136,12 @@ def create_app(service_factory: ServiceFactory, *, title: str = "FraudLens") -> 
             transaction_id=body.transaction_id,
             recorded=recorded,
         )
+
+    @app.get("/", include_in_schema=False, response_class=HTMLResponse)
+    def home(request: Request) -> HTMLResponse:
+        """A small page with a scoring form and curl examples (FL-22)."""
+        service: ScoringService | None = request.app.state.service
+        return HTMLResponse(landing_page(service.model_version if service else None))
 
     @app.get("/health", response_model=HealthOut)
     def health() -> HealthOut:
