@@ -44,7 +44,9 @@ def test_tuning_refit_and_registry_end_to_end_in_under_30_seconds(
     assert scores.shape == (val.height,)
     assert ((scores >= 0) & (scores <= 1)).all()
     assert outcome.result.n == val.height
-    assert "| lightgbm-tuned (val) |" in (settings.reports_dir / COMPARISON_FILE).read_text()
+    assert "| lightgbm-tuned (val) |" in (settings.reports_dir / COMPARISON_FILE).read_text(
+        encoding="utf-8"
+    )
     assert len(outcome.tuning.study.trials) == FAST.n_trials
     assert outcome.model_version == "1"
 

@@ -76,7 +76,7 @@ def run_step(host: str, rps: int, seconds: int, workdir: Path) -> Step:
     ]  # fmt: skip
     subprocess.run(command, check=False, stdout=subprocess.DEVNULL)  # noqa: S603 - fixed argv
     after = _stage_totals(host)
-    with (prefix.parent / f"{prefix.name}_stats.csv").open() as handle:
+    with (prefix.parent / f"{prefix.name}_stats.csv").open(encoding="utf-8") as handle:
         row = next(r for r in csv.DictReader(handle) if r["Name"] == "Aggregated")
     stage_ms = {}
     for stage in STAGES:
@@ -199,7 +199,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     args.output.write_text(
         render(
             steps, host=args.host, seconds=args.seconds, budget=args.p99_budget_ms, notes=args.notes
-        )
+        ),
+        encoding="utf-8",
     )
     print(f"wrote {args.output}")
     return 0

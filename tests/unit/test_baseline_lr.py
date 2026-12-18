@@ -69,7 +69,7 @@ def test_run_is_reproducible_and_logged(settings: Settings) -> None:
     assert run.data.tags["git_sha"]
     assert run.data.params["class_weight"] == "balanced"
     assert run.data.metrics["val_pr_auc"] == pytest.approx(first.result.pr_auc)
-    text = (settings.reports_dir / COMPARISON_FILE).read_text()
+    text = (settings.reports_dir / COMPARISON_FILE).read_text(encoding="utf-8")
     assert text.count("| logistic-regression (val) |") == 2
     assert run.info.run_id[:8] in first.record.row
 

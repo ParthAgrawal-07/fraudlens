@@ -486,14 +486,14 @@ Not written yet: run `make compare` on the full data and write five findings her
 def write_doc(path: Path, tables: str) -> None:
     """Replace the generated block in ``path``, keeping everything around it."""
     if path.exists():
-        text = path.read_text()
+        text = path.read_text(encoding="utf-8")
         if BEGIN in text and END in text:
             head, rest = text.split(BEGIN, 1)
             _, tail = rest.split(END, 1)
-            path.write_text(head + tables + tail)
+            path.write_text(head + tables + tail, encoding="utf-8")
             return
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(DEFAULT_DOC.format(tables=tables))
+    path.write_text(DEFAULT_DOC.format(tables=tables), encoding="utf-8")
 
 
 def main(argv: Sequence[str] | None = None) -> int:

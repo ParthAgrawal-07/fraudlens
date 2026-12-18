@@ -37,8 +37,8 @@ def test_make_splits_writes_gold_and_manifest(
     parts = {n: pl.read_parquet(layout.gold_split(n)) for n in ("train", "val", "test")}
     assert parts["train"]["event_time"].max() < parts["val"]["event_time"].min()
     assert parts["val"]["event_time"].max() < parts["test"]["event_time"].min()
-    manifest = json.loads((layout.gold_dir / "manifest.json").read_text())
-    assert manifest["data_version"] == layout.version_file.read_text().strip()
+    manifest = json.loads((layout.gold_dir / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["data_version"] == layout.version_file.read_text(encoding="utf-8").strip()
     assert manifest["gap_days"] == 7
     assert sum(p["rows"] for p in manifest["splits"].values()) == sum(
         f.height for f in parts.values()

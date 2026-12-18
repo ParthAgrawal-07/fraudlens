@@ -235,10 +235,14 @@ def test_ensemble_run_fits_on_validation_and_reports_test_once(trained_copy: Pat
         assert teacher["transaction_id"].to_list() == stored["transaction_id"].to_list()
         assert teacher["teacher_probability"].is_between(0, 1).all()
 
-    report = (settings.reports_dir / ensemble.REPORT_FILE).read_text()
+    report = (settings.reports_dir / ensemble.REPORT_FILE).read_text(encoding="utf-8")
     assert "Test split (reported once)" in report
-    assert "fraudlens-ensemble (test)" in (settings.reports_dir / "model_comparison.md").read_text()
-    guard = json.loads((settings.reports_dir / ensemble.TEST_GUARD).read_text())
+    assert "fraudlens-ensemble (test)" in (settings.reports_dir / "model_comparison.md").read_text(
+        encoding="utf-8"
+    )
+    guard_text = (settings.reports_dir / ensemble.TEST_GUARD).read_text(encoding="utf-8")
+    assert guard_text.endswith("}\n")  # committed reports end with a newline
+    guard = json.loads(guard_text)
     assert guard["run_id"] == outcome.run_id
 
     # the test split is not evaluated a second time by accident

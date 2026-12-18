@@ -28,8 +28,8 @@ def test_bundle_holds_the_student_and_what_serving_needs(
         "surrogate.json",
         "vocabularies.json",
     }
-    meta = json.loads((served_root / "bundle" / BUNDLE_FILE).read_text())
-    student = json.loads((served_root / "bundle" / "student.json").read_text())
+    meta = json.loads((served_root / "bundle" / BUNDLE_FILE).read_text(encoding="utf-8"))
+    student = json.loads((served_root / "bundle" / "student.json").read_text(encoding="utf-8"))
     assert meta["model_version"] == "1"
     assert meta["data_version"] == student["data_version"]
     assert meta["history"] == student["history"] == bundle.history == 8
@@ -38,7 +38,7 @@ def test_bundle_holds_the_student_and_what_serving_needs(
     fidelity = meta["surrogate_fidelity"]
     assert 0 < fidelity["r2_val"] <= 1
     assert fidelity["rows_val"] > 0
-    report = (served_root / "reports" / make_bundle.REPORT_FILE).read_text()
+    report = (served_root / "reports" / make_bundle.REPORT_FILE).read_text(encoding="utf-8")
     assert "fraudlens-student:1" in report
     assert "ridge regression on the student's logit" in report
 
@@ -58,18 +58,18 @@ def test_load_refuses_an_incomplete_bundle(served_root: Path, tmp_path: Path) ->
 
 def test_load_refuses_a_surrogate_for_other_columns(served_root: Path, tmp_path: Path) -> None:
     target = _copy(served_root, tmp_path)
-    surrogate = json.loads((target / SURROGATE_FILE).read_text())
+    surrogate = json.loads((target / SURROGATE_FILE).read_text(encoding="utf-8"))
     surrogate["numeric_columns"] = list(reversed(surrogate["numeric_columns"]))
-    (target / SURROGATE_FILE).write_text(json.dumps(surrogate))
+    (target / SURROGATE_FILE).write_text(json.dumps(surrogate), encoding="utf-8")
     with pytest.raises(ValueError, match="surrogate"):
         ServingBundle.load(target)
 
 
 def test_load_refuses_an_unknown_format(served_root: Path, tmp_path: Path) -> None:
     target = _copy(served_root, tmp_path)
-    meta = json.loads((target / BUNDLE_FILE).read_text())
+    meta = json.loads((target / BUNDLE_FILE).read_text(encoding="utf-8"))
     meta["format"] = 99
-    (target / BUNDLE_FILE).write_text(json.dumps(meta))
+    (target / BUNDLE_FILE).write_text(json.dumps(meta), encoding="utf-8")
     with pytest.raises(ValueError, match="format"):
         ServingBundle.load(target)
 
@@ -82,7 +82,7 @@ def test_make_bundle_never_deletes_a_folder_that_is_not_a_bundle(
     settings = workspace_settings(workspace)
     precious = tmp_path / "precious"
     precious.mkdir()
-    (precious / "notes.txt").write_text("keep me")
+    (precious / "notes.txt").write_text("keep me", encoding="utf-8")
     with pytest.raises(FileExistsError):
         make_bundle.run(
             settings,
@@ -90,7 +90,7 @@ def test_make_bundle_never_deletes_a_folder_that_is_not_a_bundle(
             output=precious,
             use_mlflow=False,
         )
-    assert (precious / "notes.txt").read_text() == "keep me"
+    assert (precious / "notes.txt").read_text(encoding="utf-8") == "keep me"
 
 
 def test_make_bundle_replaces_an_earlier_bundle(served_root: Path, tmp_path: Path) -> None:

@@ -224,7 +224,7 @@ def check_test_unused(settings: Settings, *, allow_reuse: bool) -> dict[str, Any
     path = _guard_path(settings)
     if not path.exists():
         return None
-    earlier: dict[str, Any] = json.loads(path.read_text())
+    earlier: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
     if not allow_reuse:
         msg = (
             f"the test split was already evaluated ({path}: run {earlier.get('run_id')!r} at "
@@ -336,7 +336,9 @@ def run(
         model_version=version,
         teacher_dir=teacher,
     )
-    (settings.reports_dir / REPORT_FILE).write_text(render_report(outcome, settings))
+    (settings.reports_dir / REPORT_FILE).write_text(
+        render_report(outcome, settings), encoding="utf-8"
+    )
     return outcome
 
 
@@ -380,7 +382,7 @@ def write_teacher_scores(
                 "teacher_probability": spec.probability(cols),
             }
         ).write_parquet(out / f"teacher_{split}.parquet")
-    (out / SPEC_FILE).write_text(spec.to_json())
+    (out / SPEC_FILE).write_text(spec.to_json(), encoding="utf-8")
     return out
 
 
@@ -398,6 +400,8 @@ def _write_guard(settings: Settings, *, run_id: str, data_version: str, result: 
             },
             indent=2,
         )
+        + "\n",  # the end-of-file-fixer hook wants a final newline in committed reports
+        encoding="utf-8",
     )
 
 
@@ -469,7 +473,7 @@ def log_ensemble_spec(spec: EnsembleSpec, run_id: str) -> str:
     """Store the spec under ``ensemble/`` in the active run and register it; returns the version."""
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / SPEC_FILE
-        path.write_text(spec.to_json())
+        path.write_text(spec.to_json(), encoding="utf-8")
         mlflow.log_artifact(str(path), SPEC_ARTIFACT)
     # The spec is a plain JSON file, not an MLflow "logged model", so register the run's
     # artifact directory as the version's source directly.
@@ -578,7 +582,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     settings = Settings()
     outcome = run(settings, config, use_mlflow=not args.no_mlflow)
-    print((settings.reports_dir / REPORT_FILE).read_text())  # CLI output
+    print((settings.reports_dir / REPORT_FILE).read_text(encoding="utf-8"))  # CLI output
     if outcome.model_version:
         print(f"registered {REGISTERED_MODEL} version {outcome.model_version}")  # CLI output
     return 0

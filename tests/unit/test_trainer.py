@@ -173,7 +173,7 @@ def test_train_one_on_the_fixture_saves_a_checkpoint_and_a_comparison_row(
     assert 0.0 <= run.result.pr_auc <= 1.0
     assert run.checkpoint == tmp_path / "checkpoints" / f"{train_sequence.run_name(kind, 7)}.pt"  # type: ignore[arg-type]
     assert load_checkpoint(run.checkpoint).info["seed"] == 7
-    table = (tmp_path / "reports" / "model_comparison.md").read_text()
+    table = (tmp_path / "reports" / "model_comparison.md").read_text(encoding="utf-8")
     assert f"{train_sequence.run_name(kind, 7)} (val)" in table  # type: ignore[arg-type]
     store = SequenceStore.open(DataLayout(sequences_data_dir))
     val = SequenceDataset(store, "val")
@@ -218,7 +218,9 @@ def test_cli_logs_the_run_history_and_checkpoint_to_mlflow(
     names = {a.path for a in client.list_artifacts(run.info.run_id)}
     assert {"history.json", "checkpoint"} <= names
     history = json.loads(
-        Path(client.download_artifacts(run.info.run_id, "history.json", str(tmp_path))).read_text()
+        Path(client.download_artifacts(run.info.run_id, "history.json", str(tmp_path))).read_text(
+            encoding="utf-8"
+        )
     )
     assert history[0]["epoch"] == 1
 

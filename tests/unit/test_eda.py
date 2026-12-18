@@ -87,7 +87,7 @@ def test_report_and_charts_render(tmp_path: Path, raw_ieee_dir: Path) -> None:
     data_pipeline.run(IeeeCisSpec(), layout, NoDownload())
     script = _load_script()
     report = script.write_report(layout.root, tmp_path / "docs", synthetic=True)
-    text = report.read_text()
+    text = report.read_text(encoding="utf-8")
     assert "Synthetic data" in text
     assert text.count("![") == 4
     for image in ("fraud_rate_by_week", "amount_by_class", "missingness_top20", "category_risk"):
