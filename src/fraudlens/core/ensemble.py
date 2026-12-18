@@ -320,14 +320,23 @@ class ThresholdChoice:
 
 
 def cost_threshold(
-    y_true: ArrayLike, probabilities: ArrayLike, amounts: ArrayLike, costs: CostMatrix
+    y_true: ArrayLike,
+    probabilities: ArrayLike,
+    amounts: ArrayLike,
+    costs: CostMatrix,
+    max_fpr: float | None = None,
 ) -> ThresholdChoice:
     """Sweep every distinct probability as a threshold and keep the best expected savings.
 
     Savings are ``recovered_share * fraud amount flagged - false_alarm_cost * false alarms``
     (ADR-0004). Flagging nothing (threshold just above the top score, savings 0) is always a
     candidate. Ties in savings go to the higher threshold, which flags fewer customers.
+    With ``max_fpr``, only thresholds whose false positive rate is at most that cap are
+    candidates (ADR-0015); flagging nothing always qualifies.
     """
+    if max_fpr is not None and not 0.0 < max_fpr < 1.0:
+        msg = "max_fpr must be in (0, 1)"
+        raise ValueError(msg)
     y = np.asarray(y_true, dtype=np.int64)
     p = np.asarray(probabilities, dtype=np.float64)
     a = np.asarray(amounts, dtype=np.float64)
@@ -343,8 +352,10 @@ def cost_threshold(
     savings = np.r_[0.0, caught - costs.false_alarm_cost * fp]
     thresholds = np.r_[float(np.nextafter(ps[0], np.inf)), ps[last]]
     tps, fps = np.r_[0.0, tp], np.r_[0.0, fp]
-    best = int(np.flatnonzero(savings == savings.max())[0])  # first = highest threshold
     positives, negatives = float(y.sum()), float(y.size - y.sum())
+    if max_fpr is not None and negatives:
+        savings = np.where(fps / negatives <= max_fpr, savings, -np.inf)
+    best = int(np.flatnonzero(savings == savings.max())[0])  # first = highest threshold
     return ThresholdChoice(
         threshold=float(thresholds[best]),
         expected_savings=float(savings[best]),
@@ -384,8 +395,9 @@ class DecisionBands:
 
 
 def decision_bands(block_at: float, capacity_threshold: float) -> DecisionBands:
-    """Block at the savings-optimal threshold; review down to the analyst-capacity threshold
-    (the one that keeps the false positive rate at 1%), when that is lower."""
+    """Block at the savings-optimal threshold (within the FPR cap, ADR-0015); review down to
+    the analyst-capacity threshold (the one that keeps the false positive rate at 1%), when
+    that is lower."""
     return DecisionBands(review_at=min(block_at, capacity_threshold), block_at=block_at)
 
 

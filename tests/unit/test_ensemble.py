@@ -11,6 +11,7 @@ import pytest
 from sklearn.isotonic import IsotonicRegression
 
 from fraudlens.adapters.mlflow_registry import MlflowModelRegistry
+from fraudlens.config import Settings
 from fraudlens.core.ensemble import (
     Decision,
     DecisionBands,
@@ -158,6 +159,43 @@ def test_cost_threshold_never_splits_tied_scores() -> None:
     choice = cost_threshold(y, p, np.array([100.0, 1.0, 1.0]), CostMatrix(false_alarm_cost=1.0))
     assert choice.threshold == 0.5
     assert choice.flagged == 2
+
+
+def test_cost_threshold_respects_the_fpr_cap() -> None:
+    # Same rows as the toy example: uncapped, >=0.7 wins (savings 125, FPR 1/3).
+    y = np.array([1, 0, 1, 0, 0])
+    p = np.array([0.9, 0.8, 0.7, 0.2, 0.1])
+    amounts = np.array([100.0, 50.0, 30.0, 20.0, 10.0])
+    costs = CostMatrix(false_alarm_cost=5.0)
+    # A 30% cap rules out every threshold that blocks a legitimate row: only >=0.9 is left.
+    capped = cost_threshold(y, p, amounts, costs, max_fpr=0.3)
+    assert capped.threshold == 0.9
+    assert capped.expected_savings == 100.0
+    assert capped.fpr == 0.0
+    # A cap that the savings-optimal threshold already meets changes nothing.
+    loose = cost_threshold(y, p, amounts, costs, max_fpr=0.5)
+    assert loose == cost_threshold(y, p, amounts, costs)
+
+
+def test_cost_threshold_cap_never_exceeded_on_random_scores() -> None:
+    rng = np.random.default_rng(0)
+    y = (rng.random(2_000) < 0.05).astype(np.int64)
+    p = np.clip(rng.normal(0.3 + 0.3 * y, 0.15), 0, 1)
+    amounts = rng.lognormal(4.0, 1.0, size=y.size)
+    for cap in (0.01, 0.03, 0.05):
+        choice = cost_threshold(y, p, amounts, CostMatrix(false_alarm_cost=5.0), max_fpr=cap)
+        assert choice.fpr <= cap
+
+
+def test_cost_threshold_rejects_a_bad_cap() -> None:
+    y, p, a = np.array([1, 0]), np.array([0.9, 0.1]), np.array([1.0, 1.0])
+    for cap in (0.0, 1.0, -0.1):
+        with pytest.raises(ValueError, match="max_fpr"):
+            cost_threshold(y, p, a, CostMatrix(), max_fpr=cap)
+
+
+def test_default_block_cap_is_three_percent() -> None:
+    assert Settings().max_block_fpr == 0.03
 
 
 def test_decision_bands() -> None:

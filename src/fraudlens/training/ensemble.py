@@ -272,7 +272,7 @@ def run(
     calibration = choose_calibrator(z_late, y_late, late_frame[TIME].to_numpy(), folds=config.folds)
     p_late = calibration.calibrator(z_late)
     amounts_late = late_frame["amount"].to_numpy()
-    threshold = cost_threshold(y_late, p_late, amounts_late, costs)
+    threshold = cost_threshold(y_late, p_late, amounts_late, costs, max_fpr=settings.max_block_fpr)
     capacity = operating_point(y_late, p_late, settings.target_fpr).threshold
     bands = decision_bands(threshold.threshold, capacity)
     data_version = read_version(layout.version_file)
@@ -441,6 +441,7 @@ def _log(
             "false_alarm_cost": spec.costs.false_alarm_cost,
             "recovered_share": spec.costs.recovered_share,
             "target_fpr": settings.target_fpr,
+            "max_block_fpr": settings.max_block_fpr,
             "seed": settings.seed,
         }
     )
@@ -531,8 +532,10 @@ def render_report(outcome: EnsembleOutcome, settings: Settings) -> str:
             f"{spec.meta.intercept:+.3f}.",
             f"Calibration: **{spec.calibrator.method}**, chosen by time-blocked "
             f"{outcome.calibration.folds}-fold Brier score ({briers}).",
-            f"Threshold: block at **{spec.bands.block_at:.4f}** (largest expected savings, "
-            f"{outcome.threshold.expected_savings:,.0f} on these rows); review from "
+            f"Threshold: block at **{spec.bands.block_at:.4f}** (largest expected savings "
+            f"with at most {settings.max_block_fpr:.0%} of legitimate transactions blocked, "
+            f"{outcome.threshold.expected_savings:,.0f} on these rows; blocks "
+            f"{outcome.threshold.fpr:.1%} of them); review from "
             f"**{spec.bands.review_at:.4f}** (the {fpr}-FPR threshold, or the block threshold "
             "if that is lower).",
             "",

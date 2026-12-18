@@ -1,6 +1,7 @@
 # ADR-0004: PR-AUC and recall at 1% FPR as the headline metrics, with a simple cost matrix
 
-- Status: accepted
+- Status: accepted; the block threshold is capped by
+  [ADR-0015](0015-cap-on-blocked-legitimate-transactions.md)
 - Date: 2026-12-15
 - Story: FL-5
 
