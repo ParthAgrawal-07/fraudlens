@@ -143,6 +143,22 @@ Reasons come from a ridge surrogate of the student's logit, whose fidelity is re
 fixture, p99 stays under 50 ms up to 100 requests/s on one worker and 300 on two, with
 Locust and Redis on the same 4 CPUs ([load test](docs/perf/v1-load.md)).
 
+## Replay and drift injection
+
+`make replay` sends the test split to a running API in event-time order at a set rate
+(asyncio and httpx, bounded concurrency) and posts each label a set delay after its score.
+`--scenario velocity_attack --start 60` mixes in an attack from the row the replay reaches
+60 seconds in: a few cards make many small purchases within minutes, each from a device
+the system has never seen, all labelled fraud. Requests that share a user, device or
+merchant are kept in order, so the feature store never sees them out of order. Every
+request and answer goes to a Parquet run log for later analysis.
+
+```bash
+FRAUDLENS_REDIS_URL=redis://localhost:6379/3 make serve &   # a fresh Redis database
+make replay REPLAY_RPS=50 REPLAY_FLAGS="--scenario velocity_attack --start 60"
+# -> build/replay/run.parquet: one row per request (scores, decisions, latencies, labels)
+```
+
 ## Results so far
 
 First full run on IEEE-CIS (2026-12-16, Kaggle GPU), on the validation split of 56,669
@@ -174,6 +190,7 @@ tests/unit         fast CPU tests
 tests/integration  Redis skew tests (fakeredis everywhere, a real Redis via Testcontainers)
 tests/serving      scoring service, API, bundle and serving-equals-training tests
 tests/load         Locust load test for the scoring API
+scripts/replay.py  traffic replay with an optional velocity attack (make replay)
 tests/fixtures     small synthetic data; tests never use the real dataset
 data/              downloaded and derived data (git-ignored)
 ```
