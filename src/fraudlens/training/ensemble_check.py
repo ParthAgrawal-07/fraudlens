@@ -197,7 +197,7 @@ def run(
     )
     report = settings.reports_dir / REPORT_FILE
     settings.reports_dir.mkdir(parents=True, exist_ok=True)
-    report.write_text(render(results, target_fpr=settings.target_fpr))
+    report.write_text(render(results, target_fpr=settings.target_fpr), encoding="utf-8")
     if use_mlflow and results:
         with build_metrics_sink(settings, run_name="ensemble-check") as sink:
             sink.set_tags({**run_tags(layout.version_file), "stage": "ensemble-check"})
@@ -209,7 +209,7 @@ def run(
                 for name in results[0].pr_auc
             }
             sink.log_metrics({k: v for k, v in metrics.items() if not math.isnan(v)})
-            sink.log_text(report.read_text(), REPORT_FILE)
+            sink.log_text(report.read_text(encoding="utf-8"), REPORT_FILE)
     return report
 
 
@@ -220,7 +220,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--no-mlflow", action="store_true")
     args = parser.parse_args(argv)
     path = run(Settings(), folds=args.folds, meta_c=args.meta_c, use_mlflow=not args.no_mlflow)
-    print(path.read_text())  # CLI output
+    print(path.read_text(encoding="utf-8"))  # CLI output
     return 0
 
 
