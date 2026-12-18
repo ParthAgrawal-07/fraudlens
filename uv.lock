@@ -716,6 +716,7 @@ train = [
     { name = "pandas" },
     { name = "pyarrow" },
     { name = "scikit-learn" },
+    { name = "scipy" },
     { name = "torch" },
 ]
 
@@ -760,6 +761,7 @@ train = [
     { name = "pandas", specifier = ">=2.2" },
     { name = "pyarrow", specifier = ">=20" },
     { name = "scikit-learn", specifier = ">=1.10.0" },
+    { name = "scipy", specifier = ">=1.14" },
     { name = "torch", specifier = ">=2.9" },
 ]
 

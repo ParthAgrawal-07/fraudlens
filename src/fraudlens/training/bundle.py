@@ -8,7 +8,9 @@ Run ``make student`` first. The bundle holds
 * the decision bands of the FL-15 ensemble the student was distilled from;
 * ``surrogate.json``: a ridge regression on the student's logit that gives the reasons
   (ADR-0013), fitted on train rows and checked on validation rows;
-* ``bundle.json``: versions, history length and the feature config.
+* ``bundle.json``: versions, history length and the feature config;
+* ``score_reference.json``: the student's scores on the validation sample, the reference
+  the drift job (FL-20) compares live scores with.
 
 It also writes ``reports/bundle.md`` with the surrogate's fidelity. The Docker image copies
 the directory in (``FRAUDLENS_BUNDLE_DIR``, default ``bundle/``).
@@ -55,6 +57,8 @@ from fraudlens.training.sequences import SequenceDataset, SequenceStore, sequenc
 
 REPORT_FILE = "bundle.md"
 CARD_FILE = "student.json"
+#: The student's validation scores, for the drift job (FL-20).
+SCORE_REFERENCE_FILE = "score_reference.json"
 BATCH = 4096
 _EPS = 1e-6
 
@@ -106,6 +110,15 @@ def student_rows(
         categorical.append(arrays["categorical"][:, -1].astype(np.int64))
         scores.append(model.predict_tensors(arrays))
     return np.concatenate(numeric), np.concatenate(categorical), np.concatenate(scores)
+
+
+def score_reference_json(probabilities: npt.ArrayLike, *, split: str) -> str:
+    """The scores the drift job compares live scores with, rounded to 6 decimals."""
+    values = np.asarray(probabilities, dtype=np.float64).ravel()
+    return json.dumps(
+        {"split": split, "rows": int(values.size), "scores": np.round(values, 6).tolist()},
+        separators=(",", ":"),
+    )
 
 
 def _check_card(card: dict[str, Any], metadata_columns: tuple[tuple[str, ...], ...]) -> None:
@@ -179,6 +192,9 @@ def run(
         fidelity = _fidelity(surrogate, v_num, v_cat, p_val)
         surrogate = replace(surrogate, fidelity=fidelity)
         (staging / SURROGATE_FILE).write_text(surrogate.to_json(), encoding="utf-8")
+        (staging / SCORE_REFERENCE_FILE).write_text(
+            score_reference_json(p_val, split="val"), encoding="utf-8"
+        )
 
         document = bundle_metadata(
             model_name=REGISTERED_MODEL,

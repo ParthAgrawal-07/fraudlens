@@ -180,10 +180,10 @@ async def test_health_ready_and_metrics(client: httpx.AsyncClient) -> None:
     }
     await client.post("/v1/score", json=BODY)
     metrics = (await client.get("/metrics")).text
-    assert 'fraudlens_http_requests_total{method="POST",route="/v1/score",status="200"} 1.0' in (
-        metrics
-    )
-    assert "fraudlens_scores_total" in metrics
+    assert 'fraudlens_requests_total{method="POST",route="/v1/score",status="200"} 1.0' in (metrics)
+    assert "fraudlens_decisions_total" in metrics
+    assert 'fraudlens_latency_seconds_count{method="POST",route="/v1/score"} 1.0' in metrics
+    assert "fraudlens_score_count 1.0" in metrics
     assert 'fraudlens_score_stage_seconds_count{stage="model"} 1.0' in metrics
     assert 'fraudlens_model_info{data_version="' in metrics
 

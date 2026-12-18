@@ -13,7 +13,7 @@ DATA_DIR ?= $(or $(FRAUDLENS_DATA_DIR),data)
 FIXTURE_DATA_DIR ?= build/fixture-data
 export FRAUDLENS_DATA_DIR := $(DATA_DIR)
 
-.PHONY: help install fmt lint typecheck arch test test-slow check docs-check data data-fixture splits eda eval-dummy features sequences train-lr train-transformer train-gru train-lgbm compare ensemble ensemble-check student skew bundle serve image load-test replay shap-report mlflow-ui clean
+.PHONY: help install fmt lint typecheck arch test test-slow check docs-check data data-fixture splits eda eval-dummy features sequences train-lr train-transformer train-gru train-lgbm compare ensemble ensemble-check student skew bundle serve image load-test replay drift monitoring shap-report mlflow-ui clean
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-14s %s\n", $$1, $$2}'
@@ -136,6 +136,15 @@ REPLAY_RPS ?= 50
 REPLAY_FLAGS ?=
 replay: ## Replay the test split into a running API (LOAD_HOST) at REPLAY_RPS with delayed labels; REPLAY_FLAGS="--scenario velocity_attack --start 60" injects an attack -> build/replay/run.parquet
 	$(RUN) python scripts/replay.py --host $(LOAD_HOST) --data-dir $(DATA_DIR) --rps $(REPLAY_RPS) $(if $(REPLAY_ROWS),--rows $(REPLAY_ROWS)) --bundle-dir $(or $(FRAUDLENS_BUNDLE_DIR),bundle) $(REPLAY_FLAGS)
+
+DRIFT_WINDOW ?= 2000
+DRIFT_LOG ?= $(wildcard build/replay/run.parquet)
+DRIFT_FLAGS ?=
+drift: ## Drift report: last DRIFT_WINDOW scored transactions (API score log in Redis) vs the training features; recall from DRIFT_LOG -> reports/drift/
+	$(RUN) python -m fraudlens.monitoring.drift --window $(DRIFT_WINDOW) $(if $(DRIFT_LOG),--log $(DRIFT_LOG)) $(DRIFT_FLAGS)
+
+monitoring: ## API + Redis + Prometheus (localhost:9090) + Grafana (localhost:3000, dashboard "FraudLens")
+	docker compose --profile monitoring up --build -d
 
 shap-report: ## docs/shap.md and docs/img/shap_*.png from the registered fraudlens-lgbm (run make train-lgbm first)
 	$(RUN) python scripts/shap_report.py --data-dir $(DATA_DIR)

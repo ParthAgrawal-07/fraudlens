@@ -23,6 +23,7 @@ def test_bundle_holds_the_student_and_what_serving_needs(
     assert files == {
         "bundle.json",
         "scaler.json",
+        "score_reference.json",
         "student.json",
         "student.onnx",
         "surrogate.json",
@@ -38,6 +39,12 @@ def test_bundle_holds_the_student_and_what_serving_needs(
     fidelity = meta["surrogate_fidelity"]
     assert 0 < fidelity["r2_val"] <= 1
     assert fidelity["rows_val"] > 0
+    reference = json.loads(
+        (served_root / "bundle" / make_bundle.SCORE_REFERENCE_FILE).read_text(encoding="utf-8")
+    )
+    assert reference["split"] == "val"
+    assert reference["rows"] == len(reference["scores"]) > 0
+    assert all(0.0 <= s <= 1.0 for s in reference["scores"])
     report = (served_root / "reports" / make_bundle.REPORT_FILE).read_text(encoding="utf-8")
     assert "fraudlens-student:1" in report
     assert "ridge regression on the student's logit" in report

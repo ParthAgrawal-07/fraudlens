@@ -28,7 +28,7 @@ from pathlib import Path
 from prometheus_client.parser import text_string_to_metric_families
 
 LOCUSTFILE = Path(__file__).resolve().parent.parent / "tests" / "load" / "locustfile.py"
-STAGES = ("features", "model", "explain", "record")
+STAGES = ("features", "model", "explain", "record", "monitor")
 
 
 @dataclass(frozen=True)

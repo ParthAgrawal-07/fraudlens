@@ -8,13 +8,16 @@
    (a :class:`~fraudlens.core.ports.TensorModel`, ONNX Runtime in production);
 3. map the probability to approve, review or block with the FL-15 decision bands;
 4. explain the score with the linear surrogate of the bundle (ADR-0013);
-5. record the transaction in the online state, so later transactions see it.
+5. record the transaction in the online state, so later transactions see it;
+6. leave a copy of its features and score in the score log, if one is wired (FL-20), for
+   the drift job. A failure there is logged and never fails the request.
 
 Step 5 runs after the score, so a transaction never sees itself, exactly as offline.
 """
 
 from __future__ import annotations
 
+import logging
 import math
 import time
 from collections.abc import Mapping
@@ -27,7 +30,7 @@ import numpy as np
 from fraudlens.core.ensemble import Decision
 from fraudlens.core.explain import Reason, top_reasons
 from fraudlens.core.features import ServingFeatureEngine
-from fraudlens.core.ports import Clock, TensorModel
+from fraudlens.core.ports import Clock, ScoreLog, TensorModel
 from fraudlens.core.serving import ServingBundle, StudentEncoder, to_micros
 from fraudlens.core.splits import EVENT_TIME
 
@@ -35,6 +38,8 @@ from fraudlens.core.splits import EVENT_TIME
 REASON_ALIASES: Mapping[str, str] = {"log_amount": "amount"}
 #: Fields every transaction needs.
 REQUIRED = ("transaction_id", "amount")
+
+log = logging.getLogger(__name__)
 
 
 class InvalidTransactionError(ValueError):
@@ -65,6 +70,7 @@ class ScoringService:
         model: TensorModel,
         engine: ServingFeatureEngine,
         clock: Clock,
+        score_log: ScoreLog | None = None,
     ) -> None:
         missing = [
             name
@@ -84,6 +90,8 @@ class ScoringService:
         self.model = model
         self.engine = engine
         self.clock = clock
+        self.score_log = score_log
+        self.score_log_failures = 0
         self.encoder = StudentEncoder(bundle)
         self._names = bundle.surrogate.feature_names
 
@@ -130,19 +138,24 @@ class ScoringService:
 
         self.engine.observe(event, features)
         done = time.perf_counter()
+        decision = self.bundle.bands.decide(probability)
+        timings = {
+            "features": (read - started) * 1000,
+            "model": (predicted - read) * 1000,
+            "explain": (explained - predicted) * 1000,
+            "record": (done - explained) * 1000,
+        }
+        if self.score_log is not None:
+            self._log_score(self.score_log, event, features, probability, decision)
+            timings["monitor"] = (time.perf_counter() - done) * 1000
         return ScoreResult(
             transaction_id=txn,
             fraud_probability=probability,
-            decision=self.bundle.bands.decide(probability),
+            decision=decision,
             reasons=reasons,
             model_version=self.model_version,
             event_time=event[EVENT_TIME],
-            timings_ms={
-                "features": (read - started) * 1000,
-                "model": (predicted - read) * 1000,
-                "explain": (explained - predicted) * 1000,
-                "record": (done - explained) * 1000,
-            },
+            timings_ms=timings,
         )
 
     def label(self, transaction_id: int, is_fraud: bool) -> bool:
@@ -156,6 +169,43 @@ class ScoringService:
         return self.engine.observe_label(int(transaction_id), bool(is_fraud))
 
     # ------------------------------------------------------------------ helpers
+
+    def monitoring_entry(
+        self,
+        event: Mapping[str, Any],
+        features: Mapping[str, Any],
+        probability: float,
+        decision: Decision,
+    ) -> dict[str, Any]:
+        """What the score log keeps of one transaction: its model inputs and its answer."""
+        entry: dict[str, Any] = {
+            "transaction_id": int(event["transaction_id"]),
+            EVENT_TIME: event[EVENT_TIME].isoformat(),
+            "fraud_probability": probability,
+            "decision": decision.value,
+            "model_version": self.model_version,
+        }
+        for column in ("amount", *self.bundle.raw_numeric, *features):
+            value = features.get(column, event.get(column))
+            entry[column] = _json_number(value)
+        for column in self.bundle.categorical:
+            value = event.get(column)
+            entry[column] = value if isinstance(value, str) else None
+        return entry
+
+    def _log_score(
+        self,
+        score_log: ScoreLog,
+        event: Mapping[str, Any],
+        features: Mapping[str, Any],
+        probability: float,
+        decision: Decision,
+    ) -> None:
+        try:
+            score_log.record(self.monitoring_entry(event, features, probability, decision))
+        except Exception:  # monitoring must never fail a score
+            self.score_log_failures += 1
+            log.warning("could not write the score log", exc_info=True)
 
     def _event(self, transaction: Mapping[str, Any]) -> dict[str, Any]:
         for name in REQUIRED:
@@ -204,3 +254,12 @@ class ScoringService:
         names = list(merged)
         values = [row.get(name) for name in names]
         return top_reasons(names, values, [merged[n] for n in names])
+
+
+def _json_number(value: object) -> float | None:
+    if value is None or isinstance(value, bool | str):
+        return None
+    if isinstance(value, int | float):
+        number = float(value)
+        return number if math.isfinite(number) else None
+    return None
