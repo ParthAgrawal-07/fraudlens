@@ -112,7 +112,9 @@ def publish_silver(
         start=str(core["event_time"].min()),
         end=str(core["event_time"].max()),
     )
-    layout.silver_manifest.write_text(json.dumps(asdict(summary), indent=2) + "\n")
+    layout.silver_manifest.write_text(
+        json.dumps(asdict(summary), indent=2) + "\n", encoding="utf-8"
+    )
     return summary
 
 

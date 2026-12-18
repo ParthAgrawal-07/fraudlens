@@ -109,7 +109,9 @@ def test_a_user_with_no_history_is_all_padding_plus_the_current_row(store: Seque
 
 def test_vocabularies_are_fitted_on_train_only(sequences_data_dir: Path) -> None:
     layout = DataLayout(sequences_data_dir)
-    vocab = json.loads((layout.gold_dir / "sequences" / "vocabularies.json").read_text())
+    vocab = json.loads(
+        (layout.gold_dir / "sequences" / "vocabularies.json").read_text(encoding="utf-8")
+    )
     train = pl.read_parquet(layout.gold_split("train"))
     for column, ids in vocab.items():
         seen = {v if v is not None else "<null>" for v in train[column].cast(pl.String).to_list()}
@@ -169,5 +171,5 @@ def test_cli_logs_to_mlflow(
     monkeypatch.setenv("FRAUDLENS_MLFLOW_TRACKING_URI", uri)
     monkeypatch.setenv("FRAUDLENS_MLFLOW_ARTIFACT_ROOT", str(artifacts))
     assert sequences.main(["--max-len", "3"]) == 0
-    meta = json.loads((root / "gold" / "sequences" / "metadata.json").read_text())
+    meta = json.loads((root / "gold" / "sequences" / "metadata.json").read_text(encoding="utf-8"))
     assert meta["max_len"] == 3

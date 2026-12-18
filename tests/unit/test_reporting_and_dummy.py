@@ -42,7 +42,7 @@ def test_comparison_file_gets_header_once(tmp_path: Path) -> None:
     result = evaluate([1, 0], [0.9, 0.1], [5.0, 5.0])
     append_comparison_row(tmp_path, "a", result, data_version="v1")
     append_comparison_row(tmp_path, "b", result, data_version="v1")
-    text = (tmp_path / COMPARISON_FILE).read_text()
+    text = (tmp_path / COMPARISON_FILE).read_text(encoding="utf-8")
     assert text.count("| Model |") == 1
     assert "| a |" in text
     assert "| b |" in text
@@ -82,7 +82,11 @@ def test_eval_dummy_logs_and_appends(
     assert experiment is not None
     (run,) = client.search_runs([experiment.experiment_id])
     assert run.data.tags["model"] == "dummy-random"
-    assert run.data.tags["data_version"] == (gold_dir / "VERSION").read_text().strip()
+    assert (
+        run.data.tags["data_version"] == (gold_dir / "VERSION").read_text(encoding="utf-8").strip()
+    )
     assert run.data.metrics["test_pr_auc"] == pytest.approx(result.pr_auc)
     assert run.info.run_id[:8] in row
-    assert (tmp_path / "reports" / COMPARISON_FILE).read_text().count("dummy-random") == 2
+    assert (tmp_path / "reports" / COMPARISON_FILE).read_text(encoding="utf-8").count(
+        "dummy-random"
+    ) == 2

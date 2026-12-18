@@ -42,7 +42,7 @@ def test_version_needs_unique_names(tmp_path: Path) -> None:
 def test_read_version_explains_what_to_run(tmp_path: Path) -> None:
     with pytest.raises(FileNotFoundError, match="make data"):
         read_version(tmp_path / "VERSION")
-    (tmp_path / "VERSION").write_text("abc\n")
+    (tmp_path / "VERSION").write_text("abc\n", encoding="utf-8")
     assert read_version(tmp_path / "VERSION") == "abc"
 
 

@@ -178,7 +178,7 @@ def run(
         v_num, v_cat, p_val = student_rows(store, "val", val_idx, model, history)
         fidelity = _fidelity(surrogate, v_num, v_cat, p_val)
         surrogate = replace(surrogate, fidelity=fidelity)
-        (staging / SURROGATE_FILE).write_text(surrogate.to_json())
+        (staging / SURROGATE_FILE).write_text(surrogate.to_json(), encoding="utf-8")
 
         document = bundle_metadata(
             model_name=REGISTERED_MODEL,
@@ -191,7 +191,7 @@ def run(
             created_at=datetime.now(UTC),
             extra={"teacher": dict(spec.base_models), "surrogate_fidelity": fidelity},
         )
-        (staging / BUNDLE_FILE).write_text(json.dumps(document, indent=2))
+        (staging / BUNDLE_FILE).write_text(json.dumps(document, indent=2), encoding="utf-8")
         ServingBundle.load(staging)  # the API must be able to read what we wrote
         _replace_dir(staging, target)
 
@@ -210,10 +210,14 @@ def run(
                 }
             )
             sink.log_metrics({f"surrogate_{k}": v for k, v in fidelity.items()})
-            sink.log_text((target / BUNDLE_FILE).read_text(), "bundle/bundle.json")
-            sink.log_text((target / SURROGATE_FILE).read_text(), "bundle/surrogate.json")
+            sink.log_text((target / BUNDLE_FILE).read_text(encoding="utf-8"), "bundle/bundle.json")
+            sink.log_text(
+                (target / SURROGATE_FILE).read_text(encoding="utf-8"), "bundle/surrogate.json"
+            )
     settings.reports_dir.mkdir(parents=True, exist_ok=True)
-    (settings.reports_dir / REPORT_FILE).write_text(render_report(bundle, fidelity, run_id))
+    (settings.reports_dir / REPORT_FILE).write_text(
+        render_report(bundle, fidelity, run_id), encoding="utf-8"
+    )
     return BundleOutcome(directory=target, bundle=bundle, fidelity=fidelity, run_id=run_id)
 
 

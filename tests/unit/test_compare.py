@@ -90,10 +90,15 @@ def test_summarise_reports_mean_and_sample_spread() -> None:
 def test_write_doc_keeps_the_hand_written_findings(tmp_path: Path) -> None:
     path = tmp_path / "docs" / "model_comparison.md"
     write_doc(path, f"{BEGIN}\nfirst\n{END}")
-    assert "## Findings" in path.read_text()
-    path.write_text(f"# Title\n\n{BEGIN}\nold\n{END}\n\n## Findings\n\n1. Mine.\n")
+    assert "## Findings" in path.read_text(encoding="utf-8")
+    path.write_text(
+        f"# Title\n\n{BEGIN}\nold\n{END}\n\n## Findings\n\n1. Mine.\n", encoding="utf-8"
+    )
     write_doc(path, f"{BEGIN}\nnew\n{END}")
-    assert path.read_text() == f"# Title\n\n{BEGIN}\nnew\n{END}\n\n## Findings\n\n1. Mine.\n"
+    assert (
+        path.read_text(encoding="utf-8")
+        == f"# Title\n\n{BEGIN}\nnew\n{END}\n\n## Findings\n\n1. Mine.\n"
+    )
 
 
 @pytest.fixture
@@ -165,7 +170,7 @@ def test_cli_writes_the_doc_and_logs_to_mlflow(
     output = tmp_path / "model_comparison.md"
     argv = ["--output", str(output), "--latency-samples", "25", "--data-label", "fixture"]
     assert compare.main(argv) == 0
-    assert BEGIN in output.read_text()
+    assert BEGIN in output.read_text(encoding="utf-8")
     client = mlflow.MlflowClient(tracking_uri=trained.mlflow_tracking_uri)
     runs = client.search_runs(
         [e.experiment_id for e in client.search_experiments()],

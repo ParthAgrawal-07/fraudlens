@@ -79,7 +79,7 @@ def test_5000_historical_rows_through_real_redis(
     outcome = skew.run(settings_, rows=SKEW_ROWS)
     assert outcome.report.rows == SKEW_ROWS
     assert outcome.report.ok, [f for f in outcome.report.features if f.mismatches]
-    assert "Training-serving skew: PASS" in outcome.report_path.read_text()
+    assert "Training-serving skew: PASS" in outcome.report_path.read_text(encoding="utf-8")
     # the replay used its own prefix and cleaned up after itself
     engine = RedisOnlineFeatureEngine.from_url(redis_url, prefix=f"probe-{uuid.uuid4().hex}")
     assert not list(engine.client.scan_iter(match=f"{settings_.redis_prefix}-skew-*"))
@@ -100,7 +100,7 @@ def test_cli_reports_and_fails_on_skew(
 
     monkeypatch.setattr(RedisOnlineFeatureEngine, "from_url", fake_from_url)
     assert skew.main(["--rows", "300"]) == 0
-    assert "PASS" in (tmp_path / "reports" / skew.REPORT_FILE).read_text()
+    assert "PASS" in (tmp_path / "reports" / skew.REPORT_FILE).read_text(encoding="utf-8")
     assert not fakeredis.FakeRedis(server=server).keys("*")  # keys deleted afterwards
 
     # a different prior strength online than offline is skew, and the CLI says so
@@ -113,7 +113,7 @@ def test_cli_reports_and_fails_on_skew(
         ),
     )
     assert skew.main(["--rows", "300"]) == 1
-    report = (tmp_path / "reports" / skew.REPORT_FILE).read_text()
+    report = (tmp_path / "reports" / skew.REPORT_FILE).read_text(encoding="utf-8")
     assert "FAIL" in report
     assert "device_fraud_rate" in report
 

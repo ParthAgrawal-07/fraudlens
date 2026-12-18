@@ -47,7 +47,7 @@ def test_pipeline_end_to_end(tmp_path: Path, raw_ieee_dir: Path) -> None:
     assert summary.rows == silver.height == 2_000
     assert 0 < summary.fraud_rows < summary.rows
     assert read_version(layout.version_file) == summary.data_version
-    manifest = json.loads(layout.silver_manifest.read_text())
+    manifest = json.loads(layout.silver_manifest.read_text(encoding="utf-8"))
     assert manifest["data_version"] == summary.data_version
 
 

@@ -225,7 +225,7 @@ def load_spec(layout: DataLayout) -> EnsembleSpec:
     if not path.exists():
         msg = f"no ensemble spec at {path}; run make ensemble first"
         raise FileNotFoundError(msg)
-    return EnsembleSpec.from_json(path.read_text())
+    return EnsembleSpec.from_json(path.read_text(encoding="utf-8"))
 
 
 # --- ONNX ---------------------------------------------------------------------------------
@@ -471,7 +471,7 @@ def run(  # noqa: PLR0915 - one recipe, read top to bottom
         model_version=version,
     )
     settings.reports_dir.mkdir(parents=True, exist_ok=True)
-    (settings.reports_dir / REPORT_FILE).write_text(render_report(outcome))
+    (settings.reports_dir / REPORT_FILE).write_text(render_report(outcome), encoding="utf-8")
     return outcome
 
 
@@ -529,7 +529,7 @@ def log_student(card: Mapping[str, object], onnx_path: Path, run_id: str) -> str
     """Store ``student.onnx`` and ``student.json`` under ``student/`` and register them."""
     with tempfile.TemporaryDirectory() as tmp:
         card_path = Path(tmp) / CARD_FILE
-        card_path.write_text(json.dumps(card, indent=2))
+        card_path.write_text(json.dumps(card, indent=2), encoding="utf-8")
         mlflow.log_artifact(str(onnx_path), ARTIFACT_DIR)
         mlflow.log_artifact(str(card_path), ARTIFACT_DIR)
     client = MlflowClient()
@@ -624,7 +624,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     settings = Settings()
     outcome = run(settings, config, use_mlflow=not args.no_mlflow)
-    print((settings.reports_dir / REPORT_FILE).read_text())  # CLI output
+    print((settings.reports_dir / REPORT_FILE).read_text(encoding="utf-8"))  # CLI output
     if outcome.model_version:
         print(f"registered {REGISTERED_MODEL} version {outcome.model_version}")  # CLI output
     return 0

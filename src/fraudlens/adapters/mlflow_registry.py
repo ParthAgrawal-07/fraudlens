@@ -76,7 +76,7 @@ class MlflowModelRegistry:
             raise LookupError(msg)
         with tempfile.TemporaryDirectory() as tmp:
             path = self._client.download_artifacts(version.run_id, SCHEMA_FILE, tmp)
-            schema = FeatureSchema.from_json(Path(path).read_text())
+            schema = FeatureSchema.from_json(Path(path).read_text(encoding="utf-8"))
         return LightgbmModel(booster, schema)
 
     def load_ensemble(self, name: str, version_or_alias: str) -> EnsembleSpec:
@@ -87,7 +87,7 @@ class MlflowModelRegistry:
             raise LookupError(msg)
         with tempfile.TemporaryDirectory() as tmp:
             path = self._client.download_artifacts(version.run_id, ENSEMBLE_FILE, tmp)
-            return EnsembleSpec.from_json(Path(path).read_text())
+            return EnsembleSpec.from_json(Path(path).read_text(encoding="utf-8"))
 
     def load_student(self, name: str, version_or_alias: str) -> tuple[OnnxModel, dict[str, Any]]:
         """The FL-16 student: its ONNX graph and ``student.json`` (inputs, window, columns)."""
@@ -97,7 +97,7 @@ class MlflowModelRegistry:
             raise LookupError(msg)
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(self._client.download_artifacts(version.run_id, STUDENT_DIR, tmp))
-            card: dict[str, Any] = json.loads((folder / "student.json").read_text())
+            card: dict[str, Any] = json.loads((folder / "student.json").read_text(encoding="utf-8"))
             return OnnxModel((folder / "student.onnx").read_bytes()), card
 
     def download_student(
@@ -116,5 +116,7 @@ class MlflowModelRegistry:
             folder = Path(self._client.download_artifacts(version.run_id, STUDENT_DIR, tmp))
             for file in ("student.onnx", "student.json"):
                 (destination / file).write_bytes((folder / file).read_bytes())
-        card: dict[str, Any] = json.loads((destination / "student.json").read_text())
+        card: dict[str, Any] = json.loads(
+            (destination / "student.json").read_text(encoding="utf-8")
+        )
         return str(version.version), card

@@ -56,7 +56,9 @@ def write_gold(silver_path: Path, layout: DataLayout, split: TimeSplit) -> dict[
     for name, frame in zip(SPLITS, (split.train, split.val, split.test), strict=True):
         frame.write_parquet(layout.gold_split(name))
     summary["silver"] = str(silver_path)
-    (layout.gold_dir / "manifest.json").write_text(json.dumps(summary, indent=2) + "\n")
+    (layout.gold_dir / "manifest.json").write_text(
+        json.dumps(summary, indent=2) + "\n", encoding="utf-8"
+    )
     return summary
 
 

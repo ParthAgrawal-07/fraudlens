@@ -179,9 +179,10 @@ def build(
                 transaction_id=tx_ids[rows],
             ),
         )
-    (out / "scaler.json").write_text(_scaler_json(scaler))
+    (out / "scaler.json").write_text(_scaler_json(scaler), encoding="utf-8")
     (out / "vocabularies.json").write_text(
-        json.dumps({v.column: dict(v.ids) for v in vocabs}, indent=2, sort_keys=True)
+        json.dumps({v.column: dict(v.ids) for v in vocabs}, indent=2, sort_keys=True),
+        encoding="utf-8",
     )
     metadata = SequenceMetadata(
         max_len=sequence_config.max_len,
@@ -192,7 +193,7 @@ def build(
         data_version=read_version(layout.version_file),
         rows=rows_per_split,
     )
-    (out / METADATA_FILE).write_text(metadata.to_json())
+    (out / METADATA_FILE).write_text(metadata.to_json(), encoding="utf-8")
     return metadata
 
 
@@ -231,7 +232,9 @@ class SequenceStore:
 
     def __init__(self, directory: Path) -> None:
         self.directory = directory
-        self.metadata = SequenceMetadata.from_json((directory / METADATA_FILE).read_text())
+        self.metadata = SequenceMetadata.from_json(
+            (directory / METADATA_FILE).read_text(encoding="utf-8")
+        )
         self.numeric = cast(Float32Array, np.load(directory / "tokens_numeric.npy", mmap_mode="r"))
         self.categorical = cast(
             Int32Array, np.load(directory / "tokens_categorical.npy", mmap_mode="r")

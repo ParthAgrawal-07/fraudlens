@@ -92,22 +92,24 @@ class ServingBundle:
         if missing:
             msg = f"bundle at {directory} lacks {missing}; run make bundle"
             raise FileNotFoundError(msg)
-        meta = json.loads((directory / BUNDLE_FILE).read_text())
+        meta = json.loads((directory / BUNDLE_FILE).read_text(encoding="utf-8"))
         if meta.get("format") != BUNDLE_FORMAT:
             msg = f"bundle format {meta.get('format')!r} is not {BUNDLE_FORMAT}; rebuild it"
             raise ValueError(msg)
-        raw_scaler = json.loads((directory / SCALER_FILE).read_text())
+        raw_scaler = json.loads((directory / SCALER_FILE).read_text(encoding="utf-8"))
         scaler = NumericScaler(
             columns=tuple(raw_scaler["columns"]),
             mean=tuple(float(v) for v in raw_scaler["mean"]),
             std=tuple(float(v) for v in raw_scaler["std"]),
         )
-        raw_vocab = json.loads((directory / VOCAB_FILE).read_text())
+        raw_vocab = json.loads((directory / VOCAB_FILE).read_text(encoding="utf-8"))
         vocabularies = tuple(
             Vocabulary(column=column, ids={str(k): int(v) for k, v in raw_vocab[column].items()})
             for column in meta["categorical_columns"]
         )
-        surrogate = LinearSurrogate.from_json((directory / SURROGATE_FILE).read_text())
+        surrogate = LinearSurrogate.from_json(
+            (directory / SURROGATE_FILE).read_text(encoding="utf-8")
+        )
         if surrogate.feature_names != (*scaler.columns, *(v.column for v in vocabularies)):
             msg = "surrogate.json does not match the scaler and vocabularies of the bundle"
             raise ValueError(msg)

@@ -200,13 +200,12 @@ def test_distill_run_trains_exports_registers_and_reports(trained_copy: Path) ->
     assert shapes == OnnxModel(outcome.onnx_path).input_shapes()
     assert shapes["time_gap"][1] == 9
 
-    report = (settings.reports_dir / distill.REPORT_FILE).read_text()
+    report = (settings.reports_dir / distill.REPORT_FILE).read_text(encoding="utf-8")
     assert "Student, ONNX Runtime" in report
     assert "The test split is not used here" in report
-    assert (
-        "fraudlens-student (val late half)"
-        in (settings.reports_dir / "model_comparison.md").read_text()
-    )
+    assert "fraudlens-student (val late half)" in (
+        settings.reports_dir / "model_comparison.md"
+    ).read_text(encoding="utf-8")
 
 
 def test_distill_needs_the_teacher_scores(trained_copy: Path) -> None:
