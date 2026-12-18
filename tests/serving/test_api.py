@@ -79,7 +79,11 @@ async def test_score_returns_probability_decision_reasons_and_ids(
         "event_time",
         "arm",
         "shadow_probability",
+        "explanation_model",
+        "candidate_failed",
     }
+    assert body["explanation_model"] == body["model_version"]
+    assert body["candidate_failed"] is False
     assert body["arm"] == "control"
     assert body["shadow_probability"] is None
     assert 0 <= body["fraud_probability"] <= 1

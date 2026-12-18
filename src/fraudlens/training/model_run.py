@@ -21,6 +21,7 @@ from fraudlens.core.evaluation import CostMatrix, EvalResult, FloatArray, evalua
 from fraudlens.core.features import feature_names
 from fraudlens.core.layout import DataLayout
 from fraudlens.core.model_inputs import ModelInputs, add_row_features, select_inputs
+from fraudlens.training.artifacts import validate_features
 from fraudlens.training.provenance import run_tags
 from fraudlens.training.reporting import append_comparison_row, calibration_json, log_evaluation
 
@@ -31,7 +32,10 @@ EVAL_SPLIT = "val"
 def split_path(layout: DataLayout, name: str) -> str:
     """``gold/features_<name>.parquet`` when ``make features`` has run, else the plain split."""
     features = layout.gold_dir / f"features_{name}.parquet"
-    return str(features if features.exists() else layout.gold_split(name))
+    if features.exists():
+        validate_features(layout, name)
+        return str(features)
+    return str(layout.gold_split(name))
 
 
 def load_split(layout: DataLayout, name: str) -> pl.DataFrame:

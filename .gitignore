@@ -232,6 +232,7 @@ checkpoints/
 mlartifacts/
 *.onnx
 /bundle/
+/bundle.v*/
 build/
 .hypothesis/
 node_modules/

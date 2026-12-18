@@ -53,6 +53,14 @@ class HistoryItem:
     features: dict[str, float | None]
 
 
+class DuplicateTransactionError(ValueError):
+    """Another request has already committed this transaction."""
+
+
+class ConcurrentUpdateError(RuntimeError):
+    """A later commit invalidated the feature snapshot. Retry from the read."""
+
+
 class OnlineFeatureEngine(Protocol):
     """Serving-time feature computation over the shared ``FeatureSpec`` list."""
 
@@ -92,6 +100,10 @@ class ServingFeatureEngine(OnlineFeatureEngine, Protocol):
 
     def observe(self, event: Event, features: Mapping[str, float | None] | None = None) -> None:
         """Add a scored event to the entity state (with the features it was scored with)."""
+        ...
+
+    def snapshot(self, event: Event) -> tuple[Mapping[str, float | None], list[HistoryItem]]:
+        """Read duplicate status, features and history at one point in time."""
         ...
 
     def history(self, event: Event) -> list[HistoryItem]:

@@ -45,7 +45,7 @@ start_api() {
 
 replay() {
   uv run python scripts/replay.py --host "$HOST" --data-dir "$FRAUDLENS_DATA_DIR" \
-    --bundle-dir "$FRAUDLENS_BUNDLE_DIR" --rps 50 --label-delay 0.5 "${ATTACK[@]}" --log "$1"
+    --bundle-dir "$FRAUDLENS_BUNDLE_DIR" --rps 50 --label-delay 0.5 "${ATTACK[@]}" --log "$1" "${@:2}"
 }
 
 echo "== 1. champion: replay with a velocity attack"
@@ -61,7 +61,7 @@ uv run python -m fraudlens.training.retrain --attacks "$OUT/champion_attacks.par
 
 echo "== 4. A/B: half the cards on the candidate"
 start_api FRAUDLENS_CANDIDATE_DIR="$FRAUDLENS_BUNDLE_DIR/candidate" FRAUDLENS_AB_TREATMENT_SHARE=0.5
-replay "$OUT/ab.parquet"
+replay "$OUT/ab.parquet" --start 0.1 --candidate-dir "$FRAUDLENS_BUNDLE_DIR/candidate"
 stop_api
 
 echo "== 5. A/B analysis"

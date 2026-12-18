@@ -59,7 +59,7 @@ CLASS_WEIGHTS = ("none", "sqrt", "balanced")
 class LgbmConfig:
     n_trials: int = 50
     n_folds: int = 4
-    fold_gap_days: float = 7.0
+    fold_gap_days: float | None = None
     max_rounds: int = 2_000
     early_stopping_rounds: int = 100
     num_threads: int = 4
@@ -70,7 +70,7 @@ class LgbmConfig:
             "model_type": "lightgbm",
             "n_trials": self.n_trials,
             "n_folds": self.n_folds,
-            "fold_gap_days": self.fold_gap_days,
+            "fold_gap_days": self.fold_gap_days if self.fold_gap_days is not None else 7.0,
             "max_rounds": self.max_rounds,
             "early_stopping_rounds": self.early_stopping_rounds,
             "tuning_objective": "mean_fold_pr_auc",
@@ -146,7 +146,11 @@ def cross_validate(
 ) -> list[FoldScore]:
     """Early-stopped boosters on each rolling fold; folds that cannot be scored are skipped."""
     scores: list[FoldScore] = []
-    folds = rolling_cv_folds(train, config.n_folds, timedelta(days=config.fold_gap_days))
+    folds = rolling_cv_folds(
+        train,
+        config.n_folds,
+        timedelta(days=config.fold_gap_days if config.fold_gap_days is not None else 7.0),
+    )
     for fold in folds:
         y_train, y_val = labels(fold.train), labels(fold.val)
         if sum(y_train) == 0 or sum(y_val) == 0:
@@ -260,6 +264,12 @@ def run(
 ) -> LgbmOutcome:
     config = config or LgbmConfig()
     layout = DataLayout(settings.data_dir)
+    if (
+        layout.silver_manifest.exists()
+        and json.loads(layout.silver_manifest.read_text(encoding="utf-8"))["dataset"] == "paysim"
+        and config.fold_gap_days is None
+    ):
+        config = replace(config, fold_gap_days=1.0)
     train, val = load_split(layout, "train"), load_split(layout, "val")
     inputs = model_inputs_for(train)
     schema = FeatureSchema.from_training(train, inputs)
@@ -338,6 +348,7 @@ def study_table_csv(study: optuna.Study) -> str:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--n-trials", type=int, default=LgbmConfig.n_trials)
+    parser.add_argument("--fold-gap-days", type=float)
     parser.add_argument("--n-folds", type=int, default=LgbmConfig.n_folds)
     parser.add_argument("--max-rounds", type=int, default=LgbmConfig.max_rounds)
     parser.add_argument("--num-threads", type=int, default=LgbmConfig.num_threads)
@@ -350,6 +361,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         LgbmConfig(),
         n_trials=args.n_trials,
         n_folds=args.n_folds,
+        fold_gap_days=args.fold_gap_days,
         max_rounds=args.max_rounds,
         num_threads=args.num_threads,
         study_storage=args.study_storage,

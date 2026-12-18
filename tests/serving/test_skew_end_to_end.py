@@ -109,6 +109,8 @@ def test_replay_through_the_service_matches_offline_scores(
     # Splits leave a gap between them; those rows are scored online but in no split.
     assert set(offline) <= set(online)
     assert len(offline) > 1000
-    gaps = np.array([abs(online[t] - offline[t]) for t in offline])
+    assert bundle.policy is not None
+    expected = bundle.policy.apply(list(offline.values()))
+    gaps = np.abs(np.asarray([online[t] for t in offline]) - expected)
     assert gaps.max() <= 1e-5, f"{(gaps > 1e-5).sum()} of {gaps.size} rows differ"
     assert FeatureConfig() == bundle.feature_config

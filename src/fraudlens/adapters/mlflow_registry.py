@@ -54,6 +54,15 @@ class MlflowModelRegistry:
         """The version number for a number, ``latest``, or an alias such as ``champion``."""
         if version_or_alias.isdigit():
             return version_or_alias
+        if version_or_alias == "champion":
+            # A fresh registry can bootstrap its first student, never a later candidate.
+            versions = self._client.search_model_versions(f"name = '{name}'")
+            if (
+                len(versions) == 1
+                and str(versions[0].version) == "1"
+                and "candidate" not in versions[0].aliases
+            ):
+                return "1"
         if version_or_alias == "latest":
             versions = self._client.search_model_versions(f"name = '{name}'")
             if not versions:

@@ -139,7 +139,7 @@ jobs:
       - name: Locust for 60 seconds at 50 requests/second
         run: |
           mkdir -p build/nightly
-          uv run python scripts/load_test.py --host http://127.0.0.1:8000 --rps 50 --seconds 60 \
+          uv run python scripts/load_test.py --host http://127.0.0.1:8000 --rps 50 --seconds 60 --enforce \
             --data-dir build/fixture-data --output build/nightly/load.md \
             --notes "nightly: API container and Locust on one GitHub-hosted runner, fixture model"
       - name: Summary

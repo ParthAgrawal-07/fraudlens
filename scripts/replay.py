@@ -25,6 +25,7 @@ import sys
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -59,6 +60,7 @@ LOG_SCHEMA: dict[str, Any] = {
     "error": pl.String,
     "arm": pl.String,
     "shadow_probability": pl.Float64,
+    "customer_cluster": pl.String,
 }
 ATTACK_SUFFIX = "_attacks.parquet"
 
@@ -143,6 +145,12 @@ def summary(frame: pl.DataFrame) -> str:
 
 async def _replay(args: argparse.Namespace) -> list[ReplayRecord]:
     rows = load_rows(args.data_dir, args.split, args.rows)
+    if args.candidate_dir:
+        card = json.loads((args.candidate_dir / "student.json").read_text(encoding="utf-8"))
+        cutoff = datetime.fromisoformat(card["window"]["labels_until"])
+        rows = [r for r in rows if r[EVENT_TIME] > cutoff]
+        if not rows:
+            raise ValueError("no holdout transactions after the candidate cutoff")
     attack = None
     if args.scenario == "velocity_attack":
         attack = AttackConfig(
@@ -150,7 +158,8 @@ async def _replay(args: argparse.Namespace) -> list[ReplayRecord]:
             users=args.attack_users,
             per_user=args.attack_per_user,
             minutes=args.attack_minutes,
-            seed=args.seed,
+            seed=args.seed + int(bool(args.candidate_dir)),
+            id_offset=1_000_000_000 if args.candidate_dir else 0,
         )
         attacks = injected_rows(rows, rps=args.rps, attack=attack)
         write_attacks(attacks, attacks_path(args.log))
@@ -187,6 +196,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--attack-users", type=int, default=25)
     parser.add_argument("--attack-per-user", type=int, default=12)
     parser.add_argument("--attack-minutes", type=float, default=10.0)
+    parser.add_argument("--candidate-dir", type=Path, help="Replay only fresh holdout transactions")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--timeout", type=float, default=10.0)
     parser.add_argument("--log", type=Path, default=Path("build/replay/run.parquet"))

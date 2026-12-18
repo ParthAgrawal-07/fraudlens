@@ -66,12 +66,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--train-frac", type=float, default=0.70)
     parser.add_argument("--val-frac", type=float, default=0.15)
-    parser.add_argument("--gap-days", type=float, default=7.0)
+    parser.add_argument("--gap-days", type=float, default=None)
     parser.add_argument("--no-mlflow", action="store_true")
     args = parser.parse_args(argv)
 
     settings = Settings()
     layout = DataLayout(settings.data_dir)
+    if args.gap_days is None:
+        dataset = json.loads(layout.silver_manifest.read_text(encoding="utf-8"))["dataset"]
+        args.gap_days = 1.0 if dataset == "paysim" else 7.0
     silver = pl.read_parquet(layout.silver_transactions)
     split = time_split(silver, args.train_frac, args.val_frac, timedelta(days=args.gap_days))
     summary = write_gold(layout.silver_transactions, layout, split)

@@ -7,7 +7,7 @@ by ``make bundle`` (``fraudlens.training.bundle``):
 * ``scaler.json`` and ``vocabularies.json``: the FL-11 token encoding, fitted on train;
 * ``surrogate.json``: the linear surrogate that gives the reasons (ADR-0013);
 * ``bundle.json``: model name and version, data version, history length, the feature
-  config the features were trained with and the decision bands of FL-15.
+  config the features were trained with and the fitted student policy.
 
 :class:`StudentEncoder` turns one request plus the user's recent history into the four
 tensors the student reads. It uses the same fitted encoders as ``make sequences``
@@ -33,16 +33,18 @@ import numpy as np
 from fraudlens.core.ensemble import DecisionBands
 from fraudlens.core.features import FeatureConfig, HistoryItem
 from fraudlens.core.model_inputs import ROW_FEATURES, row_feature_arrays
+from fraudlens.core.policy import StudentPolicy
 from fraudlens.core.ports import TensorInputs
 from fraudlens.core.sequences import PAD_ID, NumericScaler, Vocabulary
 from fraudlens.core.surrogate import LinearSurrogate
+from fraudlens.core.versioning import data_version, file_sha256
 
 BUNDLE_FILE = "bundle.json"
 ONNX_FILE = "student.onnx"
 SCALER_FILE = "scaler.json"
 VOCAB_FILE = "vocabularies.json"
 SURROGATE_FILE = "surrogate.json"
-BUNDLE_FORMAT = 1
+BUNDLE_FORMAT = 2
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 
@@ -62,6 +64,8 @@ class ServingBundle:
     surrogate: LinearSurrogate
     user_column: str = "user_key"
     created_at: str = ""
+    policy: StudentPolicy | None = None
+    encoder_hash: str = ""
 
     @property
     def onnx_path(self) -> Path:
@@ -113,9 +117,31 @@ class ServingBundle:
         if surrogate.feature_names != (*scaler.columns, *(v.column for v in vocabularies)):
             msg = "surrogate.json does not match the scaler and vocabularies of the bundle"
             raise ValueError(msg)
+        for name in (
+            ONNX_FILE,
+            SCALER_FILE,
+            VOCAB_FILE,
+            SURROGATE_FILE,
+            "student.json",
+            "score_reference.json",
+        ):
+            if file_sha256(directory / name) != meta["checksums"][name]:
+                raise ValueError(f"checksum mismatch for {name}")
+        policy = StudentPolicy.load(meta["policy"])
+        card = json.loads((directory / "student.json").read_text(encoding="utf-8"))
+        if (
+            card["policy"] != meta["policy"]
+            or card["data_version"] != meta["data_version"]
+            or card["feature_config"] != meta["feature_config"]
+        ):
+            raise ValueError("inconsistent student metadata")
+        if meta["decision"] != meta["policy"]["bands"]:
+            raise ValueError("policy threshold mismatch")
         features = meta["feature_config"]
         return cls(
             directory=directory,
+            policy=policy,
+            encoder_hash=data_version([directory / SCALER_FILE, directory / VOCAB_FILE]),
             model_name=str(meta["model_name"]),
             model_version=str(meta["model_version"]),
             data_version=str(meta["data_version"]),

@@ -282,23 +282,28 @@ def choose_calibrator(
 ) -> CalibrationChoice:
     """Fit Platt and isotonic, keep the lower Brier score in time-blocked cross-validation.
 
-    The calibration rows are cut into ``folds`` contiguous blocks of time; each block is
-    scored by calibrators fitted on the other blocks. Ties go to Platt (two parameters
+    The calibration rows are cut into ``folds`` contiguous blocks of time; each evaluation block is
+    scored by calibrators fitted only on strictly earlier instants. Ties go to Platt (two parameters
     overfit less than a step function).
     """
     zs = np.asarray(z, dtype=np.float64)
     labels = np.asarray(y, dtype=np.int64)
-    order = np.argsort(np.asarray(times, dtype=np.int64), kind="mergesort")
-    folds = max(2, min(folds, zs.size))
-    blocks = np.array_split(order, folds)
+    time = np.asarray(times, dtype=np.int64)
+    instants = np.unique(time)
+    if instants.size < 2:
+        raise ValueError("calibration needs at least two instants")
+    folds = max(1, min(folds, instants.size - 1))
+    blocks = np.array_split(instants, folds + 1)
+    tested = time >= blocks[1][0]
     scores: dict[str, float] = {}
     for method in ("platt", "isotonic"):
         predictions = np.empty_like(zs)
-        for block in blocks:
-            rest = np.setdiff1d(order, block, assume_unique=True)
-            calibrator = fit_calibrator(method, zs[rest], labels[rest])
-            predictions[block] = calibrator(zs[block])
-        scores[method] = brier_score(labels, predictions)
+        for block in blocks[1:]:
+            past = time < block[0]
+            current = (time >= block[0]) & (time <= block[-1])
+            calibrator = fit_calibrator(method, zs[past], labels[past])
+            predictions[current] = calibrator(zs[current])
+        scores[method] = brier_score(labels[tested], predictions[tested])
     best: CalibrationMethod = "isotonic" if scores["isotonic"] < scores["platt"] else "platt"
     return CalibrationChoice(
         calibrator=fit_calibrator(best, zs, labels), cv_brier=scores, folds=folds

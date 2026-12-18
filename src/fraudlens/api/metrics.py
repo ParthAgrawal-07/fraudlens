@@ -18,6 +18,9 @@ STAGE_BUCKETS = (0.0005, 0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.25)
 class ApiMetrics:
     def __init__(self) -> None:
         self.registry = CollectorRegistry()
+        self.dropped = Counter(
+            "fraudlens_score_log_dropped", "Lost monitoring entries.", registry=self.registry
+        )
         self.requests = Counter(
             "fraudlens_requests",
             "HTTP requests by route and status.",
@@ -41,6 +44,11 @@ class ApiMetrics:
             "fraudlens_score",
             "Fraud probabilities returned (watch for drift).",
             buckets=SCORE_BUCKETS,
+            registry=self.registry,
+        )
+        self.fallbacks = Counter(
+            "fraudlens_candidate_fallbacks",
+            "Scores using champion while candidate unavailable",
             registry=self.registry,
         )
         self.arm_decisions = Counter(
@@ -72,5 +80,6 @@ class ApiMetrics:
             "fraudlens_model_info",
             "The model being served (value is always 1).",
             ["model_version", "data_version"],
+            multiprocess_mode="max",
             registry=self.registry,
         )

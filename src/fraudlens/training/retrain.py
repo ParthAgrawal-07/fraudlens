@@ -43,14 +43,13 @@ from typing import Any
 import numpy as np
 import numpy.typing as npt
 import polars as pl
-import torch
 from mlflow.exceptions import MlflowException
 from mlflow.tracking import MlflowClient
 
 from fraudlens.adapters.onnx_model import OnnxModel
 from fraudlens.bootstrap import build_metrics_sink
 from fraudlens.config import Settings
-from fraudlens.core.abtest import ArmRecall, recall_at_review_rate
+from fraudlens.core.abtest import ArmRecall, recall_at_review_rate, review_indices
 from fraudlens.core.evaluation import EvalResult
 from fraudlens.core.features import FEATURE_SPECS, compute_features
 from fraudlens.core.layout import DataLayout
@@ -59,7 +58,7 @@ from fraudlens.core.replay import ATTACK_ID_BASE
 from fraudlens.core.sequences import SequenceConfig, log_time_gaps, user_histories
 from fraudlens.core.serving import ServingBundle
 from fraudlens.core.time import REFERENCE_START
-from fraudlens.core.versioning import read_version
+from fraudlens.core.versioning import file_sha256, read_version
 from fraudlens.models.student import STUDENT_INPUTS, StudentConfig, StudentModel
 from fraudlens.training.distill import (
     CARD_FILE,
@@ -76,6 +75,7 @@ from fraudlens.training.distill import (
 )
 from fraudlens.training.ensemble import ensemble_dir
 from fraudlens.training.model_run import evaluate_scores
+from fraudlens.training.policy import fit_policy
 from fraudlens.training.provenance import run_tags
 from fraudlens.training.sequences import (
     TIME_COLUMN,
@@ -89,7 +89,7 @@ from fraudlens.training.sequences import (
     _scaler_json,
     make_loader,
 )
-from fraudlens.training.trainer import Trainer, TrainerConfig, TrainResult, predict, seed_everything
+from fraudlens.training.trainer import Trainer, TrainerConfig, TrainResult, seed_everything
 
 REPORT_FILE = "retrain.md"
 CANDIDATE_DIR = "candidate"
@@ -215,7 +215,14 @@ def split_window(recent: pl.DataFrame, config: RetrainConfig) -> Window:
         msg = f"the recent window has {n} rows; need at least 10"
         raise ValueError(msg)
     labelled = max(2, math.floor(n * config.labelled_fraction))
+    times = ordered["event_time"].to_list()
+    while labelled > 0 and times[labelled - 1] == times[labelled]:
+        labelled -= 1
     early = max(1, math.floor(labelled * config.early_fraction))
+    while early < labelled and times[labelled - early - 1] == times[labelled - early]:
+        early += 1
+    if early >= labelled:
+        raise ValueError("not enough distinct timestamps for a disjoint holdout")
     ids = ordered["transaction_id"]
     return Window(
         fit_recent=ids[: labelled - early],
@@ -310,7 +317,8 @@ def model_score(
     labels = frame["is_fraud"].to_numpy().astype(bool)
     attack = (frame["transaction_id"] >= ATTACK_ID_BASE).to_numpy()
     overall = recall_at_review_rate(name, scores, labels, rate)
-    flagged = scores >= overall.threshold
+    flagged = np.zeros(scores.size, dtype=bool)
+    flagged[review_indices(scores, rate)] = True
     caught = int((flagged & attack & labels).sum())
     frauds = int((attack & labels).sum())
     return ModelScore(
@@ -335,6 +343,14 @@ def run(  # noqa: PLR0915 - one recipe, read top to bottom
     layout = DataLayout(settings.data_dir)
     bundle = ServingBundle.load(settings.bundle_dir)
     card = json.loads((settings.bundle_dir / CARD_FILE).read_text(encoding="utf-8"))
+    meta = SequenceStore.open(layout).metadata
+    if (
+        bundle.data_version != meta.data_version
+        or card.get("split_hashes") != meta.split_hashes
+        or bundle.encoder_hash != meta.encoder_hash
+        or card.get("feature_config") != meta.feature_config
+    ):
+        raise ValueError("retraining inputs differ from champion")
     notes: list[str] = []
 
     silver = pl.read_parquet(layout.silver_transactions)
@@ -417,13 +433,10 @@ def run(  # noqa: PLR0915 - one recipe, read top to bottom
         pl.DataFrame({"transaction_id": window.holdout}).with_row_index("order"),
         on="transaction_id",
     ).sort("order")
-    holdout_loader = make_loader(datasets[HOLDOUT], batch_size=EVAL_BATCH, shuffle=False, seed=0)
-    candidate_scores = predict(model, holdout_loader, torch.device("cpu"))
     champion_scores = score_onnx(OnnxModel(bundle.onnx_path), datasets[HOLDOUT])
+    if bundle.policy:
+        champion_scores = bundle.policy.apply(champion_scores)
     champion = model_score("champion", holdout_frame, champion_scores, settings, config.review_rate)
-    candidate = model_score(
-        "candidate", holdout_frame, candidate_scores, settings, config.review_rate
-    )
 
     # --- export and register -------------------------------------------------------------------
     out = out_dir or settings.bundle_dir / CANDIDATE_DIR
@@ -435,8 +448,21 @@ def run(  # noqa: PLR0915 - one recipe, read top to bottom
         msg = f"ONNX and PyTorch differ by {worst:.2e} (> {config.parity_tol:.0e}) on {checked}"
         raise AssertionError(msg)
 
+    early_frame = frame.join(
+        pl.DataFrame({"transaction_id": window.early}).with_row_index("order"), on="transaction_id"
+    ).sort("order")
+    runtime = OnnxModel(onnx_path)
+    policy = fit_policy(
+        score_onnx(runtime, datasets[EARLY]), y_early, early_frame["amount"].to_numpy(), settings
+    )
+    candidate_scores = score_onnx(runtime, datasets[HOLDOUT])
+    candidate = model_score(
+        "candidate", holdout_frame, policy.apply(candidate_scores), settings, config.review_rate
+    )
     new_card = {
         **card,
+        "policy": policy.to_dict(),
+        "onnx_sha256": file_sha256(onnx_path),
         "inputs": list(STUDENT_INPUTS),
         "params": student_config.params(),
         "data_version": data_version,

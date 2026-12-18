@@ -233,6 +233,8 @@ def score_checkpoints(
     out = []
     for seed, path in checkpoint_paths(settings.checkpoint_dir, kind):
         checkpoint = load_checkpoint(path)
+        if any(checkpoint.info.get(k) != v for k, v in store.metadata.checkpoint_inputs().items()):
+            raise ValueError(f"stale checkpoint inputs in {path}; retrain {kind}")
         if checkpoint.kind != kind or checkpoint.max_len != store.metadata.max_len:
             msg = (
                 f"{path} was trained on max_len {checkpoint.max_len}, but gold/sequences has "
@@ -254,6 +256,10 @@ def score_checkpoints(
 def load_lightgbm(settings: Settings, version: str) -> tuple[LightgbmModel, str]:
     registry = MlflowModelRegistry(settings.mlflow_tracking_uri)
     resolved = registry.resolve(REGISTERED_MODEL, version)
+    if registry.data_version(REGISTERED_MODEL, resolved) != read_version(
+        DataLayout(settings.data_dir).version_file
+    ):
+        raise ValueError("registered LightGBM data version mismatch")
     return registry.load(REGISTERED_MODEL, resolved), f"{REGISTERED_MODEL} v{resolved}"
 
 

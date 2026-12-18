@@ -7,28 +7,31 @@ recall drop, retrain on recent labels, run the candidate in shadow and A/B, and 
 
 ```bash
 make bundle
-FRAUDLENS_REDIS_URL=redis://localhost:6379/3 make serve       # champion only (another terminal)
+export FRAUDLENS_REDIS_URL=redis://localhost:6379/3
+make serve       # champion only (another terminal)
 make replay REPLAY_FLAGS="--scenario velocity_attack --start 600 --attack-minutes 20160"
 make drift                                                    # the attack shows as velocity drift
 make ab-analysis AB_LOG=build/replay/run.parquet              # recall before and during the attack
 make retrain                                                  # bundle/candidate/, reports/retrain.md
 
 # shadow, then A/B: restart the API with the candidate
-redis-cli -n 3 flushdb
-FRAUDLENS_REDIS_URL=redis://localhost:6379/3 FRAUDLENS_CANDIDATE_DIR=bundle/candidate \
+FRAUDLENS_REDIS_URL=redis://localhost:6379/4 FRAUDLENS_CANDIDATE_DIR=bundle/candidate \
   FRAUDLENS_AB_TREATMENT_SHARE=0.5 make serve                 # share 0 is shadow mode
 make replay REPLAY_FLAGS="--scenario velocity_attack --start 600 --attack-minutes 20160 \
-  --log build/replay/ab.parquet"
+  --candidate-dir bundle/candidate --log build/replay/ab.parquet"
 make ab-analysis AB_LOG=build/replay/ab.parquet               # verdict per ADR-0017
 
 make promote                                                  # only if the verdict is promote
 ```
 
-Flush the API's Redis database between replays (the feature store rejects transactions it
-has already seen). The attack must run past the label cutoff (`--attack-minutes`), or the
+Use separate empty Redis databases for the two replays. The second uses only events
+after the candidate cutoff and a separate set of synthetic attack IDs. The attack must run past the label cutoff (`--attack-minutes`), or the
 candidate never sees it or is never tested on it; `make retrain` warns when that happens.
 
-## Results
+See [ADR-0019](adr/0019-serving-policy-and-rollout.md) for the promotion and rollback
+checks. A 25-customer attack alone cannot supply 30 distinct fraud customers per arm.
+
+## Historical results before the holdout and promotion changes
 
 Recall at a 2% review rate (each model flags its top 2% of transactions).
 

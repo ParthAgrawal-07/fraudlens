@@ -16,7 +16,7 @@ Keys, all under ``prefix`` (``e`` is an entity column, ``v`` its value):
   parts: everything before the entity's latest instant, and that instant itself. That
   split is what keeps transactions at the same instant from seeing each other.
 * ``seen:e:v:source`` hash of each source value's first-seen time, for "is new" flags.
-* ``rate:e:v`` hash of known label counts, plus ``pending:e:v``, a sorted set of labels
+* ``rate:e:v`` hash of known label counts, plus sorted sets of recent labels and frauds
   scored by when they become known (``event time + label_delay``). ``rate:all`` and
   ``pending:all`` hold the same for the overall fraud rate used as the prior.
 * ``txn:id`` hash with the event time and entity values a later label needs.
@@ -32,7 +32,8 @@ from __future__ import annotations
 
 import json
 import math
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from functools import wraps
@@ -40,9 +41,8 @@ from typing import Any, cast
 
 from redis import Redis
 from redis.exceptions import ConnectionError as RedisConnectionError
-from redis.exceptions import RedisError, ResponseError
+from redis.exceptions import RedisError
 from redis.exceptions import TimeoutError as RedisTimeoutError
-from redis.typing import EncodableT, FieldT
 
 from fraudlens.core.features.definitions import (
     FEATURE_SPECS,
@@ -53,6 +53,8 @@ from fraudlens.core.features.definitions import (
 )
 from fraudlens.core.features.offline import KEY
 from fraudlens.core.features.online import (
+    ConcurrentUpdateError,
+    DuplicateTransactionError,
     Event,
     FeatureStoreUnavailableError,
     HistoryItem,
@@ -74,22 +76,37 @@ _CONSTANT_EPS = 1e-12
 _US = 1_000_000
 _ALL = "all"
 
-# KEYS: one ``hist`` hash per entity. ARGV: time, ttl ms, then for each key the number of
-# sources followed by (source, value or "") pairs. Rejects an event older than an entity's
-# latest instant before changing anything, so a rejected event leaves no partial state.
-_HIST_SCRIPT = """
+# KEYS[1] is the transaction. History keys follow, then one key per queued write.
+# Validate the full plan before mutation. An optimistic revision protects the snapshot
+# across inference without holding a connection or a lock during model execution.
+_COMMIT_SCRIPT = """
+if redis.call('EXISTS', KEYS[1]) == 1 then return -1 end
 local t = tonumber(ARGV[1])
 local ttl = tonumber(ARGV[2])
-for i = 1, #KEYS do
+local histories = tonumber(ARGV[3])
+local function check_type(key, expected)
+  local kind = redis.call('TYPE', key).ok
+  return kind == 'none' or kind == expected
+end
+local pos = 4
+for i = 2, histories + 1 do
+  if not check_type(KEYS[i], 'hash') then return -4 end
   local cur = tonumber(redis.call('HGET', KEYS[i], 't_cur'))
-  if cur ~= nil and t < cur then
-    return redis.error_reply('OUT_OF_ORDER event is older than the latest observed event')
-  end
+  if cur and t < cur then return -2 end
+  local revision = redis.call('HGET', KEYS[i], 'rev') or '0'
+  if ARGV[pos] ~= '' and revision ~= ARGV[pos] then return -3 end
+  pos = pos + 2 + 2 * tonumber(ARGV[pos+1])
+end
+for i = histories + 2, #KEYS do
+  if not check_type(KEYS[i], ARGV[pos]) then return -4 end
+  pos = pos + 2 + tonumber(ARGV[pos+1])
 end
 local function fmt(x) return string.format('%.17g', x) end
 local function num(key, f) return tonumber(redis.call('HGET', key, f) or '0') end
-local pos = 3
-for i = 1, #KEYS do
+pos = 4
+for i = 2, histories + 1 do
+  pos = pos + 1
+  redis.call('HINCRBY', KEYS[i], 'rev', 1)
   local key = KEYS[i]
   local count = tonumber(ARGV[pos])
   local first = pos + 1
@@ -120,48 +137,82 @@ for i = 1, #KEYS do
   end
   redis.call('PEXPIRE', key, ttl)
 end
+for i = histories + 2, #KEYS do
+  local key = KEYS[i]
+  local count = tonumber(ARGV[pos + 1])
+  local op = ARGV[pos + 2]
+  if op == 'trim' then
+    local before = redis.call('ZCOUNT', key, '-inf', '(' .. ARGV[1])
+    local extra = before - tonumber(ARGV[pos + 3])
+    if extra > 0 then redis.call('ZREMRANGEBYRANK', key, 0, extra - 1) end
+  else
+    redis.call(op, key, unpack(ARGV, pos + 3, pos + 1 + count))
+  end
+  pos = pos + 2 + count
+end
 return 1
 """
 
-# KEYS: rate hash, pending sorted set. ARGV: time (exclusive), ttl ms. Moves labels that
-# became known before ``time`` from pending into the counts.
-_FOLD_SCRIPT = """
-local bound = '(' .. ARGV[1]
-local items = redis.call('ZRANGEBYSCORE', KEYS[2], '-inf', bound)
-if #items > 0 then
-  local frauds = 0
-  for _, m in ipairs(items) do
-    if string.sub(m, -1) == '1' then frauds = frauds + 1 end
+# The standard windows use one numeric source. Return just their totals in one
+# snapshot. Bound the Lua loop on Redis's main thread. Larger sets use the
+# generic client reducer, as do custom windows with multiple sources.
+_WINDOW_SCRIPT = """
+local rows = redis.call('ZRANGEBYSCORE', KEYS[1], ARGV[1], ARGV[2], 'WITHSCORES')
+if #rows > 20000 then return {'rows',rows} end
+local totals = {}
+for k = 3, #ARGV, 2 do totals[k] = 0 end
+for j = 1, #rows, 2 do
+  local t = tonumber(rows[j+1])
+  local x = tonumber(string.match(rows[j], '|%[([^%]]+)%]')) or 0
+  for k = 3, #ARGV, 2 do
+    if t >= tonumber(ARGV[k]) then
+      totals[k] = totals[k] + (ARGV[k+1] == 'count' and 1 or x)
+    end
   end
-  redis.call('HINCRBY', KEYS[1], 'n', #items)
-  redis.call('HINCRBY', KEYS[1], 'f', frauds)
-  redis.call('ZREMRANGEBYSCORE', KEYS[2], '-inf', bound)
 end
-redis.call('PEXPIRE', KEYS[1], ARGV[2])
-return #items
+local out = {}
+for k = 3, #ARGV, 2 do table.insert(out,string.format('%.17g',totals[k])) end
+return {'totals',out}
 """
 
-# KEYS: txn hash, then pending sorted sets. ARGV: label (0/1), score, ttl ms.
-# Records a label once; a second label for the same transaction is ignored.
+# Each group is a compacted prefix, recent labelled IDs and recent fraudulent IDs.
+# The inclusive lower bound for supported queries moves only when labels arrive.
 _LABEL_SCRIPT = """
 if redis.call('EXISTS', KEYS[1]) == 0 then return -1 end
-if redis.call('HSETNX', KEYS[1], 'label', ARGV[1]) == 0 then return 0 end
-local member = redis.call('HGET', KEYS[1], 'id') .. '|' .. ARGV[1]
 for i = 2, #KEYS do
-  redis.call('ZADD', KEYS[i], ARGV[2], member)
-  redis.call('PEXPIRE', KEYS[i], ARGV[3])
+  local kind = redis.call('TYPE', KEYS[i]).ok
+  local expected = (i - 2) % 3 == 0 and 'hash' or 'zset'
+  if kind ~= 'none' and kind ~= expected then return -2 end
+end
+if redis.call('HSETNX', KEYS[1], 'label', ARGV[1]) == 0 then return 0 end
+local member = redis.call('HGET', KEYS[1], 'id')
+for i = 2, #KEYS, 3 do
+  local base = KEYS[i]
+  local old = redis.call('HGET', base, 'floor')
+  local floor = ARGV[4]
+  if old and tonumber(old) > tonumber(floor) then floor = old end
+  redis.call('HSET', base, 'floor', floor)
+  for offset = 1, 2 do
+    local key = KEYS[i+offset]
+    if offset == 1 or ARGV[1] == '1' then
+      redis.call('ZADD', key, ARGV[2], member)
+    end
+    local removed = redis.call('ZREMRANGEBYSCORE', key, '-inf', '(' .. floor)
+    if removed > 0 then
+      redis.call('HINCRBY', base, offset == 1 and 'n' or 'f', removed)
+    end
+    redis.call('PEXPIRE', key, ARGV[3])
+  end
+  redis.call('PEXPIRE', base, ARGV[3])
 end
 return 1
 """
 
-# KEYS: recent sorted set. ARGV: time, history length. Keeps every member at or after
-# ``time`` plus the ``history`` latest members before it.
-_TRIM_SCRIPT = """
-local before = redis.call('ZCOUNT', KEYS[1], '-inf', '(' .. ARGV[1])
-local extra = before - tonumber(ARGV[2])
-if extra > 0 then redis.call('ZREMRANGEBYRANK', KEYS[1], 0, extra - 1) end
-return extra
-"""
+
+class _Snapshot(dict[str, float | None]):
+    def __init__(self, revisions: dict[str, str]) -> None:
+        super().__init__()
+        self.revisions = revisions
 
 
 def to_micros(value: datetime) -> int:
@@ -253,11 +304,9 @@ class RedisOnlineFeatureEngine:
         self._hist = self._group(Aggregation.ZSCORE, Aggregation.SECONDS_SINCE_LAST)
         self._rates = [s for s in self._specs if s.aggregation is Aggregation.TARGET_RATE]
         self._new = [s for s in self._specs if s.aggregation is Aggregation.IS_NEW]
-        self._hist_script = client.register_script(_HIST_SCRIPT)
-        self._fold_script = client.register_script(_FOLD_SCRIPT)
+        self._commit = client.register_script(_COMMIT_SCRIPT)
         self._label_script = client.register_script(_LABEL_SCRIPT)
-        self._trim_script = client.register_script(_TRIM_SCRIPT)
-        self._last: tuple[int, int, dict[str, float | None]] | None = None
+        self._last: ContextVar[tuple[Event, _Snapshot] | None] = ContextVar("last", default=None)
 
     @classmethod
     def from_url(
@@ -290,18 +339,93 @@ class RedisOnlineFeatureEngine:
     @_reachable
     def features(self, event: Event) -> dict[str, float | None]:
         """Values for ``event`` from state before its event time. Changes nothing."""
+        values, _ = self._read(event, serving=False)
+        self._last.set((dict(event), values))
+        return values
+
+    @_reachable
+    def snapshot(self, event: Event) -> tuple[_Snapshot, list[HistoryItem]]:
+        return self._read(event, serving=True)
+
+    def _read(self, event: Event, *, serving: bool) -> tuple[_Snapshot, list[HistoryItem]]:
         t = self._time(event)
-        pipe = self._client.pipeline(transaction=False)
+        txn = self._id(event)
+        pipe = self._client.pipeline(transaction=True)
         plan: list[tuple[str, Any]] = []
+        owner = event.get(self._sequence_entity)
+        if serving:
+            pipe.exists(self._key("txn", txn))
+            if owner is not None:
+                pipe.zrevrangebyscore(
+                    self._key("recent", self._sequence_entity, owner),
+                    f"({t}",
+                    "-inf",
+                    start=0,
+                    num=self._history,
+                    withscores=True,
+                )
+        self._plan_features(pipe, plan, event, t)
+        replies = iter(pipe.execute())
+        history = []
+        if serving:
+            if next(replies):
+                raise DuplicateTransactionError(f"transaction {txn} was already scored")
+            if owner is not None:
+                history = self._decode_history(reversed(next(replies)))
+        return self._decode_snapshot(event, t, plan, replies), history
+
+    def _decode_snapshot(
+        self, event: Event, t: int, plan: list[tuple[str, Any]], replies: Iterator[Any]
+    ) -> _Snapshot:
+        state: dict[tuple[str, str], Any] = {}
+        revisions: dict[str, str] = {}
+        for kind, name in plan:
+            raw = next(replies)
+            if kind == "rate":
+                if "floor" in raw and int(raw["floor"]) > t:
+                    raise OutOfOrderEventError("event predates retained label history")
+                raw = (int(raw.get("n", 0)) + next(replies), int(raw.get("f", 0)) + next(replies))
+            if kind == "hist":
+                revisions[name] = raw.get("rev", "0")
+            state[(kind, name)] = raw
+        values = _Snapshot(revisions)
+        for name, specs in self._windows.items():
+            if event.get(name) is not None:
+                if ("reduced", name) in state:
+                    mode, payload = state[("reduced", name)]
+                    if mode == "totals":
+                        values.update(
+                            {spec.name: float(x) for spec, x in zip(specs, payload, strict=True)}
+                        )
+                        continue
+                    state[("win", name)] = [
+                        (m, float(score))
+                        for m, score in zip(payload[::2], payload[1::2], strict=True)
+                    ]
+                values.update(self._aggregate(specs, t, state[("win", name)]))
+        for spec in self._specs:
+            if spec.name not in values:
+                values[spec.name] = self._value(spec, event, t, state)
+        return values
+
+    def _plan_features(self, pipe: Any, plan: list[tuple[str, Any]], event: Event, t: int) -> None:
         for entity, specs in self._windows.items():
             value = event.get(entity)
             if value is None:
                 continue
             longest = max(self._window_us(s) for s in specs)
-            pipe.zrangebyscore(
-                self._key("win", entity, value), t - longest, f"({t}", withscores=True
-            )
-            plan.append(("win", entity))
+            key = self._key("win", entity, value)
+            if len({s.source for s in specs if s.source}) <= 1:
+                args: list[int | str] = [t - longest, f"({t}"]
+                for spec in specs:
+                    args.extend([t - self._window_us(spec), "sum" if spec.source else "count"])
+                # A registered script adds a SCRIPT EXISTS call before every MULTI.
+                # EVAL keeps the small reducer in the one transactional read.
+                pipe.eval(_WINDOW_SCRIPT, 1, key, *args)
+                plan.append(("reduced", entity))
+            else:
+                pipe.zrangebyscore(key, t - longest, f"({t}", withscores=True)
+                plan.append(("win", entity))
         for entity in self._hist:
             value = event.get(entity)
             if value is not None:
@@ -325,32 +449,26 @@ class RedisOnlineFeatureEngine:
             if value is not None and source is not None:
                 pipe.hget(self._key("seen", spec.entity, value, spec.source or ""), str(source))
                 plan.append(("seen", spec.name))
-        replies = iter(pipe.execute())
-        state: dict[tuple[str, str], Any] = {}
-        for kind, name in plan:
-            if kind == "rate":
-                state[(kind, name)] = (next(replies), next(replies))
-            else:
-                state[(kind, name)] = next(replies)
-        values = {spec.name: self._value(spec, event, t, state) for spec in self._specs}
-        self._last = (self._id(event), t, values)
-        return values
 
     @_reachable
     def observe(self, event: Event, features: Mapping[str, float | None] | None = None) -> None:
-        """Add a scored event to the state of each of its entities.
-
-        ``features`` are stored with the event in the sequence buffer; when not given they
-        are the values the last :meth:`features` call returned for this event, or are
-        computed now (which gives the same values, since state only holds earlier events).
-        """
-        t = self._time(event)
-        txn = self._id(event)
+        """Publish all state atomically, rejecting stale snapshots and duplicate IDs."""
+        t, txn = self._time(event), self._id(event)
         if features is None:
-            cached = self._last
-            features = cached[2] if cached and cached[:2] == (txn, t) else self.features(event)
-        self._update_history(event, t)
-        pipe = self._client.pipeline(transaction=True)
+            cached = self._last.get()
+            features = cached[1] if cached and cached[0] == event else self.features(event)
+        keys, args = self._history_args(event, features, t, txn)
+
+        def queue(kind: str, key: str, *command: str | int) -> None:
+            keys.append(key)
+            args.extend([kind, len(command), *command])
+
+        fields: list[str | int] = ["id", f"{txn:020d}", "t", t]
+        for spec in self._rates:
+            if event.get(spec.entity) is not None:
+                fields.extend([f"e:{spec.entity}", str(event[spec.entity])])
+        queue("hash", keys[0], "HSET", *fields)
+        queue("hash", keys[0], "PEXPIRE", self._label_ttl_ms)
         for entity, specs in self._windows.items():
             value = event.get(entity)
             if value is None:
@@ -358,39 +476,16 @@ class RedisOnlineFeatureEngine:
             sources = sorted({s.source for s in specs if s.source})
             member = f"{txn:020d}|" + json.dumps([_as_float(event.get(c)) for c in sources])
             key = self._key("win", entity, value)
-            pipe.zadd(key, {member: t})
             longest = max(self._window_us(s) for s in specs)
-            pipe.zremrangebyscore(key, "-inf", f"({t - longest}")
-            pipe.pexpire(key, longest // 1000 + self._state_ttl_ms)
+            queue("zset", key, "ZADD", t, member)
+            queue("zset", key, "ZREMRANGEBYSCORE", "-inf", f"({t - longest}")
+            queue("zset", key, "PEXPIRE", longest // 1000 + self._state_ttl_ms)
         for spec in self._new:
-            value, source = event.get(spec.entity), event.get(spec.source or "")
-            if value is not None and source is not None:
+            value, source_value = event.get(spec.entity), event.get(spec.source or "")
+            if value is not None and source_value is not None:
                 key = self._key("seen", spec.entity, value, spec.source or "")
-                pipe.hsetnx(key, str(source), t)
-                pipe.pexpire(key, self._state_ttl_ms)
-        if self._rates:
-            self._fold_script(
-                keys=[self._key("rate", _ALL), self._key("pending", _ALL)],
-                args=[t, self._state_ttl_ms],
-                client=pipe,
-            )
-            txn_fields: dict[FieldT, EncodableT] = {"id": f"{txn:020d}", "t": t}
-            for spec in self._rates:
-                value = event.get(spec.entity)
-                if value is None:
-                    continue
-                txn_fields[f"e:{spec.entity}"] = str(value)
-                self._fold_script(
-                    keys=[
-                        self._key("rate", spec.entity, value),
-                        self._key("pending", spec.entity, value),
-                    ],
-                    args=[t, self._state_ttl_ms],
-                    client=pipe,
-                )
-            key = self._key("txn", txn)
-            pipe.hset(key, mapping=txn_fields)
-            pipe.pexpire(key, self._label_ttl_ms)
+                queue("hash", key, "HSETNX", str(source_value), t)
+                queue("hash", key, "PEXPIRE", self._state_ttl_ms)
         owner = event.get(self._sequence_entity)
         if owner is not None:
             key = self._key("recent", self._sequence_entity, owner)
@@ -398,10 +493,43 @@ class RedisOnlineFeatureEngine:
                 "event": {k: _json_value(v) for k, v in event.items()},
                 "features": dict(features),
             }
-            pipe.zadd(key, {f"{txn:020d}|{json.dumps(item, default=str)}": t})
-            self._trim_script(keys=[key], args=[t, self._history], client=pipe)
-            pipe.pexpire(key, self._state_ttl_ms)
-        pipe.execute()
+            queue(
+                "zset",
+                key,
+                "ZADD",
+                t,
+                f"{txn:020d}|{json.dumps(item, default=str, separators=(',', ':'))}",
+            )
+            queue("zset", key, "trim", self._history)
+            queue("zset", key, "PEXPIRE", self._state_ttl_ms)
+        result = int(self._commit(keys=keys, args=args))
+        if result == -1:
+            raise DuplicateTransactionError(f"transaction {txn} was already scored")
+        if result == -2:
+            raise OutOfOrderEventError(f"transaction {txn} is older than the latest observed event")
+        if result == -3:
+            raise ConcurrentUpdateError("customer history changed during scoring")
+        if result != 1:
+            raise FeatureStoreUnavailableError("unexpected Redis state type")
+
+    def _history_args(
+        self, event: Event, features: Mapping[str, float | None], t: int, txn: int
+    ) -> tuple[list[str], list[str | int]]:
+        keys = [self._key("txn", txn)]
+        args: list[str | int] = [t, self._state_ttl_ms, 0]
+        for entity, specs in self._hist.items():
+            if event.get(entity) is None:
+                continue
+            keys.append(self._key("hist", entity, event[entity]))
+            sources = sorted({s.source for s in specs if s.source})
+            revision = features.revisions.get(entity, "") if isinstance(features, _Snapshot) else ""
+            args.extend([revision, len(sources)])
+            for source in sources:
+                number = _as_float(event.get(source))
+                args.extend([source, "" if number is None else repr(number)])
+        args[2] = len(keys) - 1
+
+        return keys, args
 
     @_reachable
     def observe_label(self, transaction_id: int, is_fraud: bool) -> bool:
@@ -415,16 +543,23 @@ class RedisOnlineFeatureEngine:
         if not record:
             msg = f"no observed transaction {transaction_id} (or its record expired)"
             raise UnknownTransactionError(msg)
-        keys = [self._key("txn", transaction_id), self._key("pending", _ALL)]
+        keys = [self._key("txn", transaction_id)]
+        groups: set[tuple[str, ...]] = {(_ALL,)}
         for spec in self._rates:
             value = record.get(f"e:{spec.entity}")
             if value is not None:
-                keys.append(self._key("pending", spec.entity, value))
+                groups.add((spec.entity, str(value)))
+        for group in groups:
+            keys.extend(self._key(kind, *group) for kind in ("rate", "pending", "positive"))
         available = int(record["t"]) + self._delay_us
+        floor = int(record["t"]) - 30 * 86400 * _US
         recorded = self._label_script(
-            keys=list(dict.fromkeys(keys)),
-            args=[int(is_fraud), available, self._state_ttl_ms],
+            keys=keys, args=[int(is_fraud), available, self._state_ttl_ms, floor]
         )
+        if int(recorded) == -2:
+            raise FeatureStoreUnavailableError("unexpected label state type")
+        if int(recorded) == -1:
+            raise UnknownTransactionError(f"expired transaction {transaction_id}")
         return int(recorded) == 1
 
     # ------------------------------------------------------------------ extras
@@ -444,8 +579,12 @@ class RedisOnlineFeatureEngine:
             "list[tuple[str, float]]",
             self._client.zrangebyscore(key, "-inf", f"({t}", withscores=True),
         )
+        return self._decode_history(members[-self._history :])
+
+    @staticmethod
+    def _decode_history(members: Iterable[tuple[str, float]]) -> list[HistoryItem]:
         items = []
-        for member, score in members[-self._history :]:
+        for member, score in members:
             txn, _, payload = member.partition("|")
             data = json.loads(payload)
             items.append(HistoryItem(int(txn), int(score), data["event"], data["features"]))
@@ -455,9 +594,9 @@ class RedisOnlineFeatureEngine:
     def is_observed(self, transaction_id: int) -> bool:
         """Whether a transaction was observed and its label record is still kept.
 
-        Only engines with a target-rate spec keep that record; without one this is False.
+        Every committed event has an idempotency record.
         """
-        return bool(self._rates) and bool(self._client.exists(self._key("txn", transaction_id)))
+        return bool(self._client.exists(self._key("txn", transaction_id)))
 
     def ping(self) -> bool:
         """Whether Redis answers (used by the API's readiness check)."""
@@ -514,39 +653,18 @@ class RedisOnlineFeatureEngine:
 
     def _queue_rate(self, pipe: Any, rate: str, pending: str, t: int) -> None:
         pipe.hgetall(rate)
-        pipe.zrangebyscore(pending, "-inf", f"({t}")
+        pipe.zcount(pending, "-inf", f"({t}")
+        positive = self._prefix + ":positive:" + pending.removeprefix(self._prefix + ":pending:")
+        pipe.zcount(positive, "-inf", f"({t}")
 
-    def _update_history(self, event: Event, t: int) -> None:
-        keys: list[str] = []
-        args: list[str | int] = [t, self._state_ttl_ms]
-        for entity, specs in self._hist.items():
-            value = event.get(entity)
-            if value is None:
-                continue
-            sources = sorted({s.source for s in specs if s.source})
-            keys.append(self._key("hist", entity, value))
-            args.append(len(sources))
-            for source in sources:
-                number = _as_float(event.get(source))
-                args += [source, "" if number is None else repr(number)]
-        if not keys:
-            return
-        try:
-            self._hist_script(keys=keys, args=args)
-        except ResponseError as error:
-            if "OUT_OF_ORDER" in str(error):
-                msg = f"transaction {self._id(event)}: {error}"
-                raise OutOfOrderEventError(msg) from error
-            raise
-
-    def _value(  # noqa: PLR0911 - one return per aggregation reads best here
+    def _value(
         self, spec: FeatureSpec, event: Event, t: int, state: Mapping[tuple[str, str], Any]
     ) -> float | None:
         if event.get(spec.entity) is None:
             return None
         match spec.aggregation:
             case Aggregation.COUNT | Aggregation.SUM:
-                return self._windowed(spec, t, state[("win", spec.entity)])
+                raise RuntimeError("window features must be aggregated together")
             case Aggregation.ZSCORE:
                 return self._zscore(spec, event, self._parse_hist(state[("hist", spec.entity)], t))
             case Aggregation.SECONDS_SINCE_LAST:
@@ -560,18 +678,22 @@ class RedisOnlineFeatureEngine:
                 first = state[("seen", spec.name)]
                 return 1.0 if first is None or int(first) >= t else 0.0
 
-    def _windowed(self, spec: FeatureSpec, t: int, members: list[tuple[str, float]]) -> float:
-        start = t - self._window_us(spec)
-        inside = [m for m, score in members if score >= start]
-        if spec.aggregation is Aggregation.COUNT:
-            return float(len(inside))
-        sources = sorted({s.source for s in self._windows[spec.entity] if s.source})
-        column = sources.index(spec.source or "")
-        total = 0.0
-        for member in inside:
-            value = json.loads(member.partition("|")[2])[column]
-            total += 0.0 if value is None else value
-        return total
+    def _aggregate(
+        self, specs: Sequence[FeatureSpec], t: int, members: list[tuple[str, float]]
+    ) -> dict[str, float]:
+        """Decode each member once, accumulating nested windows in chronological order."""
+        sources = sorted({s.source for s in specs if s.source})
+        plan = [
+            (s.name, t - self._window_us(s), sources.index(s.source) if s.source else None)
+            for s in specs
+        ]
+        totals = dict.fromkeys((s.name for s in specs), 0.0)
+        for member, score in members:
+            row = json.loads(member.partition("|")[2]) if sources else []
+            for name, start, index in plan:
+                if score >= start:
+                    totals[name] += 1.0 if index is None else (row[index] or 0.0)
+        return totals
 
     @staticmethod
     def _parse_hist(raw: Mapping[str, str], t: int) -> _Hist:
@@ -610,19 +732,13 @@ class RedisOnlineFeatureEngine:
 
     def _rate(
         self,
-        overall: tuple[Mapping[str, str], list[str]],
-        mine: tuple[Mapping[str, str], list[str]],
+        overall: tuple[int, int],
+        mine: tuple[int, int],
     ) -> float | None:
-        n_all, f_all = self._counts(*overall)
+        n_all, f_all = overall
         if n_all == 0:
             return None
         prior = f_all / n_all
-        n, f = self._counts(*mine)
+        n, f = mine
         m = self._config.prior_strength
         return (f + m * prior) / (n + m)
-
-    @staticmethod
-    def _counts(folded: Mapping[str, str], pending: list[str]) -> tuple[float, float]:
-        n = int(folded.get("n", 0)) + len(pending)
-        f = int(folded.get("f", 0)) + sum(1 for m in pending if m.endswith("|1"))
-        return float(n), float(f)

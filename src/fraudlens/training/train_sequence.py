@@ -126,7 +126,7 @@ def train_one(
         max_len=meta.max_len,
         info={
             "seed": seed,
-            "data_version": meta.data_version,
+            **meta.checkpoint_inputs(),
             "best_epoch": train_result.best_epoch,
             "val_pr_auc": result.pr_auc,
         },

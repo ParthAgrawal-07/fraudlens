@@ -26,15 +26,18 @@ class Settings(BaseSettings):
     seed: int = Field(default=42, ge=0)
     target_fpr: float = Field(default=0.01, gt=0, lt=1)
     false_alarm_cost: float = Field(default=5.0, ge=0)
+    review_capacity: float = Field(default=0.02, gt=0, le=1)
+    review_recovery: float = Field(default=0.5, ge=0, le=1)
+    review_cost: float = Field(default=1.0, ge=0)
     max_block_fpr: float = Field(default=0.03, gt=0, lt=1)
     redis_url: str = "redis://localhost:6379/0"
-    redis_prefix: str = "fraudlens"
+    redis_prefix: str = "fraudlens:v2"
     bundle_dir: Path = Path("bundle")
     redis_timeout_seconds: float = Field(default=0.5, gt=0)
     # FL-20: the API keeps the features and score of the latest scored transactions in a
     # Redis Stream for the drift job; 0 turns it off.
     score_log_maxlen: int = Field(default=50_000, ge=0)
-    score_log_key: str = "fraudlens:scores"
+    score_log_key: str = "fraudlens:v2:scores"
     # FL-21: a candidate model (a folder with student.onnx and student.json from
     # make retrain) scored next to the champion. Share 0 is shadow mode (logged, never
     # used); above 0, that share of cards is served by the candidate (an A/B test).
