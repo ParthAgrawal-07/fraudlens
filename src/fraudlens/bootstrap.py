@@ -7,6 +7,7 @@ build them, and importing this module never needs them.
 
 from __future__ import annotations
 
+import json
 from typing import TYPE_CHECKING
 
 from fraudlens.adapters.onnx_model import OnnxModel
@@ -93,9 +94,44 @@ def build_scoring_service(
         history=bundle.history,
         socket_timeout=settings.redis_timeout_seconds,
     )
+    candidate, candidate_version = build_candidate(settings, bundle)
     return ScoringService(
-        bundle, OnnxModel(bundle.onnx_path), features, build_clock(), build_score_log(settings)
+        bundle,
+        OnnxModel(bundle.onnx_path),
+        features,
+        build_clock(),
+        build_score_log(settings),
+        candidate=candidate,
+        candidate_version=candidate_version,
+        treatment_share=settings.ab_treatment_share if candidate is not None else 0.0,
+        ab_salt=settings.ab_salt,
     )
+
+
+def build_candidate(settings: Settings, bundle: ServingBundle) -> tuple[OnnxModel | None, str]:
+    """The FL-21 candidate at ``FRAUDLENS_CANDIDATE_DIR``, checked against the bundle.
+
+    It must read the same inputs (columns and history) as the champion, because both score
+    the same encoded tensors. Returns ``(None, "")`` when no candidate is configured.
+    """
+    if settings.candidate_dir is None:
+        if settings.ab_treatment_share:
+            msg = "FRAUDLENS_AB_TREATMENT_SHARE needs FRAUDLENS_CANDIDATE_DIR"
+            raise ValueError(msg)
+        return None, ""
+    card = json.loads((settings.candidate_dir / "student.json").read_text(encoding="utf-8"))
+    expected = {
+        "numeric_columns": list(bundle.scaler.columns),
+        "categorical_columns": [v.column for v in bundle.vocabularies],
+        "vocab_sizes": [v.size for v in bundle.vocabularies],
+        "history": bundle.history,
+    }
+    found = {key: card.get(key) for key in expected}
+    if found != expected:
+        msg = f"the candidate in {settings.candidate_dir} reads other inputs than the bundle"
+        raise ValueError(msg)
+    label = f"{bundle.model_name}:{card.get('model_version', 'candidate')}"
+    return OnnxModel(settings.candidate_dir / "student.onnx"), label
 
 
 def build_app(settings: Settings | None = None) -> FastAPI:

@@ -12,6 +12,12 @@
 6. leave a copy of its features and score in the score log, if one is wired (FL-20), for
    the drift job. A failure there is logged and never fails the request.
 
+With a candidate model (FL-21, ADR-0017) the same encoded inputs are scored twice. In
+shadow mode (``treatment_share`` 0) the candidate's score is only logged. In an A/B test a
+stable share of cards (``user_key``) is routed to the treatment arm, whose decision comes
+from the candidate; the other model's score is still logged as ``shadow_probability``.
+The reasons always come from the champion's surrogate.
+
 Step 5 runs after the score, so a transaction never sees itself, exactly as offline.
 """
 
@@ -27,6 +33,7 @@ from typing import Any
 
 import numpy as np
 
+from fraudlens.core.abtest import CONTROL, TREATMENT, Arm, assign_arm
 from fraudlens.core.ensemble import Decision
 from fraudlens.core.explain import Reason, top_reasons
 from fraudlens.core.features import ServingFeatureEngine
@@ -59,6 +66,8 @@ class ScoreResult:
     model_version: str
     event_time: datetime
     timings_ms: Mapping[str, float] = field(default_factory=dict)
+    arm: Arm = CONTROL
+    shadow_probability: float | None = None  # the model that did not decide, if any
 
 
 class ScoringService:
@@ -71,6 +80,11 @@ class ScoringService:
         engine: ServingFeatureEngine,
         clock: Clock,
         score_log: ScoreLog | None = None,
+        *,
+        candidate: TensorModel | None = None,
+        candidate_version: str = "candidate",
+        treatment_share: float = 0.0,
+        ab_salt: str = "fraudlens-ab",
     ) -> None:
         missing = [
             name
@@ -92,6 +106,14 @@ class ScoringService:
         self.clock = clock
         self.score_log = score_log
         self.score_log_failures = 0
+        if treatment_share and candidate is None:
+            msg = "an A/B split needs a candidate model"
+            raise ValueError(msg)
+        assign_arm(None, treatment_share)  # validates the share
+        self.candidate = candidate
+        self.candidate_version = candidate_version
+        self.treatment_share = treatment_share
+        self.ab_salt = ab_salt
         self.encoder = StudentEncoder(bundle)
         self._names = bundle.surrogate.feature_names
 
@@ -124,10 +146,18 @@ class ScoringService:
         read = time.perf_counter()
 
         encoded = self.encoder.encode(history, event, features, t_us)
-        probability = float(self.model.predict_tensors(encoded.inputs)[0])
-        if not math.isfinite(probability):
-            msg = "the model returned a non-finite score"
-            raise ArithmeticError(msg)
+        probability = _finite(self.model.predict_tensors(encoded.inputs)[0])
+        arm: Arm = CONTROL
+        shadow: float | None = None
+        model_version = self.model_version
+        if self.candidate is not None:
+            challenger = _finite(self.candidate.predict_tensors(encoded.inputs)[0])
+            arm = assign_arm(_key(event.get("user_key")), self.treatment_share, self.ab_salt)
+            if arm == TREATMENT:
+                probability, shadow = challenger, probability
+                model_version = self.candidate_version
+            else:
+                shadow = challenger
         predicted = time.perf_counter()
 
         contributions = self.bundle.surrogate.contributions(
@@ -145,18 +175,21 @@ class ScoringService:
             "explain": (explained - predicted) * 1000,
             "record": (done - explained) * 1000,
         }
-        if self.score_log is not None:
-            self._log_score(self.score_log, event, features, probability, decision)
-            timings["monitor"] = (time.perf_counter() - done) * 1000
-        return ScoreResult(
+        result = ScoreResult(
             transaction_id=txn,
             fraud_probability=probability,
             decision=decision,
             reasons=reasons,
-            model_version=self.model_version,
+            model_version=model_version,
             event_time=event[EVENT_TIME],
             timings_ms=timings,
+            arm=arm,
+            shadow_probability=shadow,
         )
+        if self.score_log is not None:
+            self._log_score(self.score_log, event, features, result)
+            timings["monitor"] = (time.perf_counter() - done) * 1000
+        return result
 
     def label(self, transaction_id: int, is_fraud: bool) -> bool:
         """Record a confirmed label. False when the transaction already had one.
@@ -171,20 +204,19 @@ class ScoringService:
     # ------------------------------------------------------------------ helpers
 
     def monitoring_entry(
-        self,
-        event: Mapping[str, Any],
-        features: Mapping[str, Any],
-        probability: float,
-        decision: Decision,
+        self, event: Mapping[str, Any], features: Mapping[str, Any], result: ScoreResult
     ) -> dict[str, Any]:
         """What the score log keeps of one transaction: its model inputs and its answer."""
         entry: dict[str, Any] = {
             "transaction_id": int(event["transaction_id"]),
             EVENT_TIME: event[EVENT_TIME].isoformat(),
-            "fraud_probability": probability,
-            "decision": decision.value,
-            "model_version": self.model_version,
+            "fraud_probability": result.fraud_probability,
+            "decision": result.decision.value,
+            "model_version": result.model_version,
         }
+        if self.candidate is not None:
+            entry["arm"] = result.arm
+            entry["shadow_probability"] = result.shadow_probability
         for column in ("amount", *self.bundle.raw_numeric, *features):
             value = features.get(column, event.get(column))
             entry[column] = _json_number(value)
@@ -198,11 +230,10 @@ class ScoringService:
         score_log: ScoreLog,
         event: Mapping[str, Any],
         features: Mapping[str, Any],
-        probability: float,
-        decision: Decision,
+        result: ScoreResult,
     ) -> None:
         try:
-            score_log.record(self.monitoring_entry(event, features, probability, decision))
+            score_log.record(self.monitoring_entry(event, features, result))
         except Exception:  # monitoring must never fail a score
             self.score_log_failures += 1
             log.warning("could not write the score log", exc_info=True)
@@ -254,6 +285,18 @@ class ScoringService:
         names = list(merged)
         values = [row.get(name) for name in names]
         return top_reasons(names, values, [merged[n] for n in names])
+
+
+def _finite(value: object) -> float:
+    number = float(value)  # type: ignore[arg-type]
+    if not math.isfinite(number):
+        msg = "the model returned a non-finite score"
+        raise ArithmeticError(msg)
+    return number
+
+
+def _key(value: object) -> str | None:
+    return value if isinstance(value, str) else None
 
 
 def _json_number(value: object) -> float | None:

@@ -112,6 +112,8 @@ class ReplayRecord:
     decision: str | None = None
     model_version: str | None = None
     error: str | None = None
+    arm: str | None = None  # FL-21: control or treatment while an A/B test runs
+    shadow_probability: float | None = None  # FL-21: the other model's score
 
 
 class ReplayClock(Protocol):
@@ -236,9 +238,7 @@ def plan(
     for row in ordered:
         row.setdefault("scenario", REPLAY)
     if attack is not None and ordered:
-        at_row = min(int(attack.start_seconds * rps), len(ordered) - 1)
-        injected = velocity_attack(ordered, attack, ordered[at_row][EVENT_TIME])
-        ordered = _merge(ordered, injected)
+        ordered = _merge(ordered, injected_rows(ordered, rps=rps, attack=attack))
 
     scores: list[Planned] = []
     labels: list[Planned] = []
@@ -271,6 +271,19 @@ def plan(
                 )
             )
     return sorted([*scores, *labels], key=lambda p: (p.at, p.kind == "label"))
+
+
+def injected_rows(
+    rows: Sequence[Mapping[str, Any]], *, rps: float, attack: AttackConfig
+) -> list[dict[str, Any]]:
+    """The attack rows :func:`plan` merges into ``rows`` (the same call, so the same rows).
+
+    ``make retrain`` reads them back (FL-21): they are the new fraud pattern it learns.
+    """
+    if not rows:
+        return []
+    at_row = min(int(attack.start_seconds * rps), len(rows) - 1)
+    return velocity_attack(rows, attack, rows[at_row][EVENT_TIME])
 
 
 def _merge(rows: list[dict[str, Any]], injected: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -396,6 +409,7 @@ def _record(
     if error is None and response.status >= 400:
         error = str(body.get("detail") or body.get("title") or f"HTTP {response.status}")
     probability = body.get("fraud_probability") if item.kind == "score" else None
+    shadow = body.get("shadow_probability") if item.kind == "score" else None
     return ReplayRecord(
         kind=item.kind,
         transaction_id=item.transaction_id,
@@ -412,4 +426,6 @@ def _record(
             str(body["model_version"]) if item.kind == "score" and "model_version" in body else None
         ),
         error=error,
+        arm=str(body["arm"]) if item.kind == "score" and "arm" in body else None,
+        shadow_probability=float(shadow) if isinstance(shadow, int | float) else None,
     )

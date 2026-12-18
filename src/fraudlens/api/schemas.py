@@ -107,6 +107,13 @@ class ScoreOut(BaseModel):
     reasons: list[ReasonOut] = Field(max_length=3)
     model_version: str
     event_time: datetime
+    arm: str = Field(
+        default="control",
+        description="control (champion) or treatment (candidate) when an A/B test runs.",
+    )
+    shadow_probability: float | None = Field(
+        default=None, description="The other model's score when a candidate is loaded."
+    )
 
     @classmethod
     def from_result(cls, result: ScoreResult, request_id: str) -> ScoreOut:
@@ -126,6 +133,8 @@ class ScoreOut(BaseModel):
             ],
             model_version=result.model_version,
             event_time=result.event_time,
+            arm=result.arm,
+            shadow_probability=result.shadow_probability,
         )
 
 
