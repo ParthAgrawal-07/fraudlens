@@ -1,0 +1,23 @@
+# Alert rules for the scoring API (FL-20). Thresholds match ADR-0016 and the latency target
+# in docs/perf/v1-load.md; change them there first.
+groups:
+  - name: fraudlens
+    rules:
+      - alert: FraudLensHighP99Latency
+        expr: histogram_quantile(0.99, sum by (le) (rate(fraudlens_latency_seconds_bucket{route="/v1/score"}[5m]))) > 0.05
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "p99 /v1/score latency above 50 ms for 5 minutes"
+      - alert: FraudLensErrorRate
+        expr: sum(rate(fraudlens_requests_total{route="/v1/score",status=~"5.."}[5m])) / sum(rate(fraudlens_requests_total{route="/v1/score"}[5m])) > 0.01
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: "more than 1% of /v1/score requests fail"
+      - alert: FraudLensBlockRateJump
+        expr: sum(rate(fraudlens_decisions_total{decision="block"}[15m])) / sum(rate(fraudlens_decisions_total[15m])) > 3 * (sum(rate(fraudlens_decisions_total{decision="block"}[1d])) / sum(rate(fraudlens_decisions_total[1d])))
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "block rate over the last 15 minutes is more than 3x the daily rate; run make drift"

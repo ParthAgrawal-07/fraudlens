@@ -159,6 +159,25 @@ make replay REPLAY_RPS=50 REPLAY_FLAGS="--scenario velocity_attack --start 60"
 # -> build/replay/run.parquet: one row per request (scores, decisions, latencies, labels)
 ```
 
+## Monitoring and drift
+
+The API keeps the last ~50,000 scored transactions (model inputs, score, decision) in a
+Redis Stream and exports Prometheus metrics at `/metrics`. Two ways to watch it:
+
+```bash
+make monitoring          # API + Redis + Prometheus (:9090) + Grafana (:3000), dashboard "FraudLens"
+make replay REPLAY_FLAGS="--scenario velocity_attack --start 60"
+make drift               # last 2,000 scores vs the training features -> reports/drift/
+```
+
+`make drift` runs Kolmogorov-Smirnov tests (Benjamini-Hochberg corrected) and PSI per
+column against a sample of the training features, and the score against the student's
+validation scores. Only the key features (amount, velocity, new device, device fraud rate,
+score) raise the alert. With a replay log (`build/replay/run.parquet`, used when present)
+it also reports recall over rolling windows of labelled transactions.
+`DRIFT_FLAGS=--fail-on-alert` exits 3 when either alerts. Details and thresholds:
+[ADR-0016](docs/adr/0016-drift-detection.md).
+
 ## Results so far
 
 First full run on IEEE-CIS (2026-12-16, Kaggle GPU), on the validation split of 56,669
@@ -179,18 +198,20 @@ LightGBM leads on every slice; the findings, slices and caveats are in
 ```
 src/fraudlens/
   core/            domain logic: features, splits, evaluation (no web/cache/tracking frameworks)
-    ports/         Protocols the core needs: Clock, MetricsSink, Model, FeatureStore, ModelRegistry
+    ports/         Protocols the core needs: Clock, MetricsSink, Model, FeatureStore, ModelRegistry, ScoreLog
     features/      the one feature module shared by training and serving
   models/          sequence models in PyTorch (depend on core only)
   adapters/        port implementations: MLflow, Kaggle, Redis, ONNX Runtime
   api/             FastAPI scoring service (knows only the core; wired in bootstrap)
   training/        offline commands: data, splits, training, evaluation
+  monitoring/      make drift: drift and recall report from the API's score log
   bootstrap.py     composition root, the only place adapters are wired
 tests/unit         fast CPU tests
 tests/integration  Redis skew tests (fakeredis everywhere, a real Redis via Testcontainers)
 tests/serving      scoring service, API, bundle and serving-equals-training tests
 tests/load         Locust load test for the scoring API
 scripts/replay.py  traffic replay with an optional velocity attack (make replay)
+monitoring/        Prometheus config, alert rules and the Grafana dashboard (make monitoring)
 tests/fixtures     small synthetic data; tests never use the real dataset
 data/              downloaded and derived data (git-ignored)
 ```

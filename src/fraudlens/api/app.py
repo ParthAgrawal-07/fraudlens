@@ -90,8 +90,8 @@ def create_app(service_factory: ServiceFactory, *, title: str = "FraudLens") -> 
     def score(transaction: TransactionIn, request: Request) -> ScoreOut:
         service = _service(request)
         result = service.score(transaction.to_event())
-        metrics.scores.labels(result.decision.value).inc()
-        metrics.probability.observe(result.fraud_probability)
+        metrics.decisions.labels(result.decision.value).inc()
+        metrics.score.observe(result.fraud_probability)
         for stage, ms in result.timings_ms.items():
             metrics.stage.labels(stage).observe(ms / 1000)
         log.info(

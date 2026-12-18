@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 
 from fraudlens.adapters.onnx_model import OnnxModel
 from fraudlens.adapters.redis_features import RedisOnlineFeatureEngine
+from fraudlens.adapters.redis_score_log import RedisScoreLog
 from fraudlens.adapters.system_clock import SystemClock
 from fraudlens.config import Settings
 from fraudlens.core.features import FeatureConfig
@@ -67,11 +68,24 @@ def build_online_features(
     )
 
 
+def build_score_log(settings: Settings) -> RedisScoreLog | None:
+    """The Redis Stream score log the drift job reads (FL-20), or None when it is off."""
+    if settings.score_log_maxlen == 0:
+        return None
+    return RedisScoreLog.from_url(
+        settings.redis_url,
+        key=settings.score_log_key,
+        maxlen=settings.score_log_maxlen,
+        socket_timeout=settings.redis_timeout_seconds,
+    )
+
+
 def build_scoring_service(
     settings: Settings, *, engine: RedisOnlineFeatureEngine | None = None
 ) -> ScoringService:
     """The FL-18 scoring service: the bundle at ``FRAUDLENS_BUNDLE_DIR``, its student in ONNX
-    Runtime, the Redis online features (with the bundle's feature config) and the clock."""
+    Runtime, the Redis online features (with the bundle's feature config), the clock and
+    the FL-20 score log."""
     bundle = ServingBundle.load(settings.bundle_dir)
     features = engine or build_online_features(
         settings,
@@ -79,7 +93,9 @@ def build_scoring_service(
         history=bundle.history,
         socket_timeout=settings.redis_timeout_seconds,
     )
-    return ScoringService(bundle, OnnxModel(bundle.onnx_path), features, build_clock())
+    return ScoringService(
+        bundle, OnnxModel(bundle.onnx_path), features, build_clock(), build_score_log(settings)
+    )
 
 
 def build_app(settings: Settings | None = None) -> FastAPI:

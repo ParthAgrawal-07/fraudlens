@@ -16,6 +16,7 @@ from fraudlens.core.ports.models import (
     TensorInputs,
     TensorModel,
 )
+from fraudlens.core.ports.monitoring import ScoreLog
 
 __all__ = [
     "Clock",
@@ -26,6 +27,7 @@ __all__ = [
     "Model",
     "ModelRegistry",
     "RawDataDownloader",
+    "ScoreLog",
     "TensorInputs",
     "TensorModel",
 ]
