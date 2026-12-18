@@ -178,6 +178,26 @@ it also reports recall over rolling windows of labelled transactions.
 `DRIFT_FLAGS=--fail-on-alert` exits 3 when either alerts. Details and thresholds:
 [ADR-0016](docs/adr/0016-drift-detection.md).
 
+## Retraining, shadow mode and A/B tests
+
+When drift fires, `make retrain` trains a new student on recent labelled data (including
+the replayed attack, whose rows `make replay` saves next to its run log) with the
+champion's encoders, compares both on a later hold-out and registers the candidate in
+MLflow with the alias `candidate`. The API then scores with both models:
+
+```bash
+make retrain                                         # -> bundle/candidate/, reports/retrain.md
+FRAUDLENS_CANDIDATE_DIR=bundle/candidate make serve  # shadow: candidate scored and logged, never used
+FRAUDLENS_CANDIDATE_DIR=bundle/candidate FRAUDLENS_AB_TREATMENT_SHARE=0.5 make serve  # A/B by card
+make ab-analysis AB_LOG=build/replay/run.parquet     # recall at a 2% review rate per arm -> reports/ab/
+make promote                                         # champion alias -> candidate, rebuild bundle/
+```
+
+Answers carry `arm` and `shadow_probability`. The analysis runs a two-proportion z-test,
+a 95% interval and the minimum detectable effect, and promotes only when the interval is
+above zero ([ADR-0017](docs/adr/0017-shadow-ab-rollout.md),
+[the attack demo](docs/drift_demo.md)).
+
 ## Results so far
 
 First full run on IEEE-CIS (2026-12-16, Kaggle GPU), on the validation split of 56,669
@@ -203,7 +223,7 @@ src/fraudlens/
   models/          sequence models in PyTorch (depend on core only)
   adapters/        port implementations: MLflow, Kaggle, Redis, ONNX Runtime
   api/             FastAPI scoring service (knows only the core; wired in bootstrap)
-  training/        offline commands: data, splits, training, evaluation
+  training/        offline commands: data, splits, training, evaluation, retrain, promote
   monitoring/      make drift: drift and recall report from the API's score log
   bootstrap.py     composition root, the only place adapters are wired
 tests/unit         fast CPU tests
@@ -211,6 +231,7 @@ tests/integration  Redis skew tests (fakeredis everywhere, a real Redis via Test
 tests/serving      scoring service, API, bundle and serving-equals-training tests
 tests/load         Locust load test for the scoring API
 scripts/replay.py  traffic replay with an optional velocity attack (make replay)
+scripts/ab_analysis.py  champion vs candidate recall per A/B arm (make ab-analysis)
 monitoring/        Prometheus config, alert rules and the Grafana dashboard (make monitoring)
 tests/fixtures     small synthetic data; tests never use the real dataset
 data/              downloaded and derived data (git-ignored)

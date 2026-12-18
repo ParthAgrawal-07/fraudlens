@@ -37,6 +37,7 @@ from fraudlens.core.replay import (
     AttackConfig,
     ReplayRecord,
     Response,
+    injected_rows,
     plan,
     run,
 )
@@ -56,7 +57,10 @@ LOG_SCHEMA: dict[str, Any] = {
     "decision": pl.String,
     "model_version": pl.String,
     "error": pl.String,
+    "arm": pl.String,
+    "shadow_probability": pl.Float64,
 }
+ATTACK_SUFFIX = "_attacks.parquet"
 
 
 class HttpTransport:
@@ -107,6 +111,17 @@ def write_log(records: Sequence[ReplayRecord], path: Path) -> pl.DataFrame:
     return frame
 
 
+def attacks_path(log: Path) -> Path:
+    """Where the injected attack rows of a run go: next to the run log."""
+    return log.with_name(log.stem + ATTACK_SUFFIX)
+
+
+def write_attacks(rows: Sequence[Mapping[str, Any]], path: Path) -> None:
+    """The injected rows with every gold column, for ``make retrain`` (FL-21)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    pl.DataFrame(list(rows), infer_schema_length=None).write_parquet(path)
+
+
 def summary(frame: pl.DataFrame) -> str:
     scores = frame.filter(pl.col("kind") == "score")
     ok = scores.filter(pl.col("status") == 200)
@@ -137,6 +152,9 @@ async def _replay(args: argparse.Namespace) -> list[ReplayRecord]:
             minutes=args.attack_minutes,
             seed=args.seed,
         )
+        attacks = injected_rows(rows, rps=args.rps, attack=attack)
+        write_attacks(attacks, attacks_path(args.log))
+        print(f"{len(attacks)} attack rows: {attacks_path(args.log)}", flush=True)
     schedule = plan(
         rows,
         rps=args.rps,

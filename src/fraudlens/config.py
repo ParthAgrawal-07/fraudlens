@@ -35,4 +35,10 @@ class Settings(BaseSettings):
     # Redis Stream for the drift job; 0 turns it off.
     score_log_maxlen: int = Field(default=50_000, ge=0)
     score_log_key: str = "fraudlens:scores"
+    # FL-21: a candidate model (a folder with student.onnx and student.json from
+    # make retrain) scored next to the champion. Share 0 is shadow mode (logged, never
+    # used); above 0, that share of cards is served by the candidate (an A/B test).
+    candidate_dir: Path | None = None
+    ab_treatment_share: float = Field(default=0.0, ge=0, le=1)
+    ab_salt: str = "fraudlens-ab"
     log_level: str = "INFO"

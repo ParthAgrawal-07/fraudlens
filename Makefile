@@ -13,7 +13,7 @@ DATA_DIR ?= $(or $(FRAUDLENS_DATA_DIR),data)
 FIXTURE_DATA_DIR ?= build/fixture-data
 export FRAUDLENS_DATA_DIR := $(DATA_DIR)
 
-.PHONY: help install fmt lint typecheck arch test test-slow check docs-check data data-fixture splits eda eval-dummy features sequences train-lr train-transformer train-gru train-lgbm compare ensemble ensemble-check student skew bundle serve image load-test replay drift monitoring shap-report mlflow-ui clean
+.PHONY: help install fmt lint typecheck arch test test-slow check docs-check data data-fixture splits eda eval-dummy features sequences train-lr train-transformer train-gru train-lgbm compare ensemble ensemble-check student skew bundle serve image load-test replay drift retrain ab-analysis promote monitoring shap-report mlflow-ui clean
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-14s %s\n", $$1, $$2}'
@@ -142,6 +142,21 @@ DRIFT_LOG ?= $(wildcard build/replay/run.parquet)
 DRIFT_FLAGS ?=
 drift: ## Drift report: last DRIFT_WINDOW scored transactions (API score log in Redis) vs the training features; recall from DRIFT_LOG -> reports/drift/
 	$(RUN) python -m fraudlens.monitoring.drift --window $(DRIFT_WINDOW) $(if $(DRIFT_LOG),--log $(DRIFT_LOG)) $(DRIFT_FLAGS)
+
+RETRAIN_ATTACKS ?= $(wildcard build/replay/run_attacks.parquet)
+RETRAIN_EPOCHS ?= 10
+RETRAIN_FLAGS ?=
+retrain: ## Retrain the student on recent labelled data plus the replayed attack (RETRAIN_ATTACKS) and compare with the bundle's model -> bundle/candidate/, reports/retrain.md
+	$(RUN) python -m fraudlens.training.retrain --epochs $(RETRAIN_EPOCHS) --device $(DEVICE) $(if $(RETRAIN_ATTACKS),--attacks $(RETRAIN_ATTACKS)) $(RETRAIN_FLAGS)
+
+AB_LOG ?= build/replay/run.parquet
+AB_REVIEW_RATE ?= 0.02
+ab-analysis: ## Champion vs candidate from a replay against an API with FRAUDLENS_CANDIDATE_DIR set (AB_LOG) -> reports/ab/
+	$(RUN) python scripts/ab_analysis.py --log $(AB_LOG) --review-rate $(AB_REVIEW_RATE)
+
+promote: ## Make the MLflow candidate the champion and rebuild bundle/ from it (after ab-analysis says promote)
+	$(RUN) python -m fraudlens.training.promote
+	$(MAKE) bundle BUNDLE_FLAGS="--model-version champion $(BUNDLE_FLAGS)"
 
 monitoring: ## API + Redis + Prometheus (localhost:9090) + Grafana (localhost:3000, dashboard "FraudLens")
 	docker compose --profile monitoring up --build -d

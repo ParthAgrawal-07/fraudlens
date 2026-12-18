@@ -2,7 +2,8 @@
 
 The names are the ones the Grafana dashboard in ``monitoring/grafana`` reads (FL-20):
 ``fraudlens_requests_total``, ``fraudlens_latency_seconds``, ``fraudlens_decisions_total``
-and ``fraudlens_score``.
+and ``fraudlens_score``. FL-21 adds ``fraudlens_arm_decisions_total`` (decisions per A/B
+arm) and ``fraudlens_shadow_score`` (the candidate's scores while it runs in shadow mode).
 """
 
 from __future__ import annotations
@@ -39,6 +40,18 @@ class ApiMetrics:
         self.score = Histogram(
             "fraudlens_score",
             "Fraud probabilities returned (watch for drift).",
+            buckets=SCORE_BUCKETS,
+            registry=self.registry,
+        )
+        self.arm_decisions = Counter(
+            "fraudlens_arm_decisions",
+            "Scored transactions by A/B arm and decision (only with a candidate loaded).",
+            ["arm", "decision"],
+            registry=self.registry,
+        )
+        self.shadow_score = Histogram(
+            "fraudlens_shadow_score",
+            "Probabilities of the model that did not decide (only with a candidate loaded).",
             buckets=SCORE_BUCKETS,
             registry=self.registry,
         )

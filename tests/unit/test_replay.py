@@ -17,6 +17,7 @@ from fraudlens.core.replay import (
     KeyedSequencer,
     Planned,
     Response,
+    injected_rows,
     plan,
     run,
     to_body,
@@ -323,3 +324,43 @@ def test_planned_items_are_frozen() -> None:
     assert isinstance(item, Planned)
     with pytest.raises(AttributeError):
         item.at = 5.0  # type: ignore[misc]
+
+
+# ---------------------------------------------------------------- FL-21
+
+
+def test_injected_rows_are_the_rows_the_plan_merges() -> None:
+    data = rows(30, users=5)
+    attack = AttackConfig(start_seconds=4.0, users=2, per_user=3, minutes=1)
+    injected = injected_rows(data, rps=2.0, attack=attack)
+    schedule = plan(data, rps=2.0, label_delay_seconds=1.0, attack=attack)
+    planned = [p.transaction_id for p in schedule if p.kind == "score" and p.scenario == ATTACK]
+    assert [r["transaction_id"] for r in injected] == planned
+    assert all(r["is_fraud"] is True for r in injected)
+    assert injected_rows([], rps=2.0, attack=attack) == []
+
+
+def test_arm_and_shadow_score_are_logged() -> None:
+    class ABTransport:
+        async def score(self, _body: Mapping[str, Any]) -> Response:
+            return Response(
+                200,
+                {
+                    "fraud_probability": 0.3,
+                    "decision": "approve",
+                    "model_version": "s:2",
+                    "arm": "treatment",
+                    "shadow_probability": 0.1,
+                },
+            )
+
+        async def label(self, _body: Mapping[str, Any]) -> Response:
+            return Response(200, {})
+
+    schedule = plan(rows(2), rps=100.0, label_delay_seconds=0.0)
+    records = asyncio.run(run(schedule, ABTransport(), clock=FakeClock()))
+    scores = [r for r in records if r.kind == "score"]
+    labels = [r for r in records if r.kind == "label"]
+    assert {r.arm for r in scores} == {"treatment"}
+    assert [r.shadow_probability for r in scores] == pytest.approx([0.1, 0.1])
+    assert {r.arm for r in labels} == {None}
