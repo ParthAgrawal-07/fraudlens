@@ -22,8 +22,10 @@ import polars as pl
 
 from fraudlens.bootstrap import build_metrics_sink
 from fraudlens.config import Settings
-from fraudlens.core.features import FEATURE_SPECS, FeatureConfig, compute_features
+from fraudlens.core.features import FEATURE_SPECS, FeatureConfig
 from fraudlens.core.layout import DataLayout
+from fraudlens.core.versioning import file_sha256
+from fraudlens.training.artifacts import cached_features, feature_settings, split_signature
 from fraudlens.training.provenance import run_tags
 from fraudlens.training.splits import SPLITS
 
@@ -34,7 +36,7 @@ def features_path(layout: DataLayout, split: str) -> Path:
 
 def build_feature_tables(layout: DataLayout, config: FeatureConfig) -> dict[str, pl.DataFrame]:
     silver = pl.read_parquet(layout.silver_transactions)
-    features = compute_features(silver, FEATURE_SPECS, config)
+    features = cached_features(layout, silver, config)
     tables: dict[str, pl.DataFrame] = {}
     for split in SPLITS:
         rows = pl.read_parquet(layout.gold_split(split))
@@ -60,7 +62,15 @@ def run(settings: Settings, config: FeatureConfig, *, use_mlflow: bool = True) -
     layout = DataLayout(settings.data_dir)
     tables = build_feature_tables(layout, config)
     for split, table in tables.items():
-        table.write_parquet(features_path(layout, split))
+        path = features_path(layout, split)
+        source = split_signature(layout, split)
+        table.write_parquet(path)
+        path.with_suffix(".json").write_text(
+            json.dumps(
+                {"source": source, "config": feature_settings(config), "digest": file_sha256(path)}
+            ),
+            encoding="utf-8",
+        )
     summary: dict[str, object] = {
         "features": [spec.name for spec in FEATURE_SPECS],
         "label_delay_days": config.label_delay / timedelta(days=1),

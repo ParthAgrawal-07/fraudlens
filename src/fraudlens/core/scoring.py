@@ -6,7 +6,7 @@
    the user's recent history from a :class:`~fraudlens.core.features.ServingFeatureEngine`;
 2. encode the history and the transaction as the student's tensors and run the student
    (a :class:`~fraudlens.core.ports.TensorModel`, ONNX Runtime in production);
-3. map the probability to approve, review or block with the FL-15 decision bands;
+3. calibrate the probability and apply the deciding model's fitted action thresholds;
 4. explain the score with the linear surrogate of the bundle (ADR-0013);
 5. record the transaction in the online state, so later transactions see it;
 6. leave a copy of its features and score in the score log, if one is wired (FL-20), for
@@ -37,6 +37,12 @@ from fraudlens.core.abtest import CONTROL, TREATMENT, Arm, assign_arm
 from fraudlens.core.ensemble import Decision
 from fraudlens.core.explain import Reason, top_reasons
 from fraudlens.core.features import OutOfOrderEventError, ServingFeatureEngine
+from fraudlens.core.features.online import (
+    ConcurrentUpdateError,
+    FeatureStoreUnavailableError,
+)
+from fraudlens.core.features.online import DuplicateTransactionError as DuplicateTransactionError  # noqa: PLC0414 - public exception
+from fraudlens.core.policy import StudentPolicy
 from fraudlens.core.ports import Clock, ScoreLog, TensorModel
 from fraudlens.core.serving import ServingBundle, StudentEncoder, to_micros
 from fraudlens.core.splits import EVENT_TIME
@@ -53,10 +59,6 @@ class InvalidTransactionError(ValueError):
     """The transaction cannot be scored as sent (a field has the wrong type or value)."""
 
 
-class DuplicateTransactionError(ValueError):
-    """A transaction with this id was already scored and recorded."""
-
-
 @dataclass(frozen=True)
 class ScoreResult:
     transaction_id: int
@@ -67,6 +69,8 @@ class ScoreResult:
     event_time: datetime
     timings_ms: Mapping[str, float] = field(default_factory=dict)
     arm: Arm = CONTROL
+    explanation_model: str = ""
+    candidate_failed: bool = False
     shadow_probability: float | None = None  # the model that did not decide, if any
 
 
@@ -83,6 +87,7 @@ class ScoringService:
         *,
         candidate: TensorModel | None = None,
         candidate_version: str = "candidate",
+        candidate_policy: StudentPolicy | None = None,
         treatment_share: float = 0.0,
         ab_salt: str = "fraudlens-ab",
     ) -> None:
@@ -101,6 +106,19 @@ class ScoringService:
             )
             raise ValueError(msg)
         self.bundle = bundle
+        self.demo_seeded = False
+        self._columns = {
+            "amount",
+            EVENT_TIME,
+            "transaction_id",
+            *bundle.raw_numeric,
+            *bundle.categorical,
+            "user_key",
+            "merchant_key",
+            "address_key",
+            "device_key",
+            "product_key",
+        }
         self.model = model
         self.engine = engine
         self.clock = clock
@@ -110,6 +128,8 @@ class ScoringService:
             msg = "an A/B split needs a candidate model"
             raise ValueError(msg)
         assign_arm(None, treatment_share)  # validates the share
+        self.candidate_policy = candidate_policy
+        self._retry_at = 0.0
         self.candidate = candidate
         self.candidate_version = candidate_version
         self.treatment_share = treatment_share
@@ -136,8 +156,21 @@ class ScoringService:
         encoded = self.encoder.encode([], event, features, to_micros(event[EVENT_TIME]))
         self.model.predict_tensors(encoded.inputs)
         if self.candidate is not None:
-            self.candidate.predict_tensors(encoded.inputs)
+            self._challenger(encoded.inputs)
         self.bundle.surrogate.contributions(encoded.current_numeric, encoded.current_categorical)
+
+    def _challenger(self, inputs: Mapping[str, Any]) -> float | None:
+        if self.candidate is None or time.monotonic() < self._retry_at:
+            return None
+        try:
+            result = _finite(self.candidate.predict_tensors(inputs)[0])
+            if self.candidate_policy:
+                return float(self.candidate_policy.apply([result])[0])
+            return result
+        except Exception:
+            self._retry_at = time.monotonic() + 30
+            log.exception("candidate unavailable, using champion")
+            return None
 
     def seed(self, transactions: Iterable[Mapping[str, Any]]) -> int:
         """Add past transactions to the online state without scoring or logging them.
@@ -153,7 +186,7 @@ class ScoringService:
                 continue
             try:
                 self.engine.observe(event, self.engine.features(event))
-            except OutOfOrderEventError:
+            except (OutOfOrderEventError, DuplicateTransactionError, ConcurrentUpdateError):
                 continue
             added += 1
         return added
@@ -166,29 +199,37 @@ class ScoringService:
         Raises :class:`InvalidTransactionError`, :class:`DuplicateTransactionError` or
         :class:`~fraudlens.core.features.OutOfOrderEventError` (nothing is recorded then).
         """
-        started = time.perf_counter()
         event = self._event(transaction)
-        txn = int(event["transaction_id"])
-        if self.engine.is_observed(txn):
-            msg = f"transaction {txn} was already scored"
-            raise DuplicateTransactionError(msg)
-        t_us = to_micros(event[EVENT_TIME])
+        for _ in range(3):
+            try:
+                return self._score(event)
+            except ConcurrentUpdateError:
+                continue
+        raise FeatureStoreUnavailableError("history remained busy after retries")
 
-        features = self.engine.features(event)
-        history = self.engine.history(event)
+    def _score(self, event: dict[str, Any]) -> ScoreResult:
+        started = time.perf_counter()
+        txn = int(event["transaction_id"])
+        features, history = self.engine.snapshot(event)
+        t_us = to_micros(event[EVENT_TIME])
         read = time.perf_counter()
 
         encoded = self.encoder.encode(history, event, features, t_us)
         probability = _finite(self.model.predict_tensors(encoded.inputs)[0])
+        if self.bundle.policy:
+            probability = float(self.bundle.policy.apply([probability])[0])
+        bands = self.bundle.bands
         arm: Arm = CONTROL
         shadow: float | None = None
         model_version = self.model_version
-        if self.candidate is not None:
-            challenger = _finite(self.candidate.predict_tensors(encoded.inputs)[0])
+        challenger = self._challenger(encoded.inputs)
+        if challenger is not None:
             arm = assign_arm(_key(event.get("user_key")), self.treatment_share, self.ab_salt)
             if arm == TREATMENT:
                 probability, shadow = challenger, probability
                 model_version = self.candidate_version
+                if self.candidate_policy:
+                    bands = self.candidate_policy.bands
             else:
                 shadow = challenger
         predicted = time.perf_counter()
@@ -201,7 +242,7 @@ class ScoringService:
 
         self.engine.observe(event, features)
         done = time.perf_counter()
-        decision = self.bundle.bands.decide(probability)
+        decision = bands.decide(probability)
         timings = {
             "features": (read - started) * 1000,
             "model": (predicted - read) * 1000,
@@ -218,6 +259,8 @@ class ScoringService:
             timings_ms=timings,
             arm=arm,
             shadow_probability=shadow,
+            explanation_model=self.model_version,
+            candidate_failed=self.candidate is not None and challenger is None,
         )
         if self.score_log is not None:
             self._log_score(self.score_log, event, features, result)
@@ -308,7 +351,7 @@ class ScoringService:
         event[EVENT_TIME] = (
             when.replace(tzinfo=UTC) if when.tzinfo is None else when.astimezone(UTC)
         )
-        return event
+        return {k: v for k, v in event.items() if k in self._columns}
 
     def _reasons(self, row: Mapping[str, Any], contributions: np.ndarray[Any, Any]) -> list[Reason]:
         merged: dict[str, float] = {}
@@ -325,6 +368,8 @@ def _finite(value: object) -> float:
     if not math.isfinite(number):
         msg = "the model returned a non-finite score"
         raise ArithmeticError(msg)
+    if not 0 <= number <= 1:
+        raise ArithmeticError("probability outside [0,1]")
     return number
 
 

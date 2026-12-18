@@ -107,6 +107,8 @@ class ScoreOut(BaseModel):
     reasons: list[ReasonOut] = Field(max_length=3)
     model_version: str
     event_time: datetime
+    explanation_model: str
+    candidate_failed: bool
     arm: str = Field(
         default="control",
         description="control (champion) or treatment (candidate) when an A/B test runs.",
@@ -134,6 +136,8 @@ class ScoreOut(BaseModel):
             model_version=result.model_version,
             event_time=result.event_time,
             arm=result.arm,
+            explanation_model=result.explanation_model,
+            candidate_failed=result.candidate_failed,
             shadow_probability=result.shadow_probability,
         )
 

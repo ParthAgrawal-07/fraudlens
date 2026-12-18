@@ -18,9 +18,11 @@ from fraudlens.adapters.system_clock import SystemClock
 from fraudlens.config import Settings
 from fraudlens.core.demo import demo_transactions
 from fraudlens.core.features import FeatureConfig, FeatureStoreUnavailableError
+from fraudlens.core.policy import StudentPolicy
 from fraudlens.core.ports import Clock, RawDataDownloader
 from fraudlens.core.scoring import ScoringService
 from fraudlens.core.serving import ServingBundle
+from fraudlens.core.versioning import file_sha256
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
@@ -93,13 +95,18 @@ def build_scoring_service(
     Runtime, the Redis online features (with the bundle's feature config), the clock and
     the FL-20 score log."""
     bundle = ServingBundle.load(settings.bundle_dir)
+    if bundle.policy and (
+        bundle.policy.block_fpr > settings.max_block_fpr
+        or bundle.policy.review_rate > settings.review_capacity
+    ):
+        raise ValueError("champion exceeds deployment limits")
     features = engine or build_online_features(
         settings,
         bundle.feature_config,
         history=bundle.history,
         socket_timeout=settings.redis_timeout_seconds,
     )
-    candidate, candidate_version = build_candidate(settings, bundle)
+    candidate, candidate_version, policy = _candidate(settings, bundle)
     return ScoringService(
         bundle,
         OnnxModel(bundle.onnx_path),
@@ -108,6 +115,7 @@ def build_scoring_service(
         build_score_log(settings),
         candidate=candidate,
         candidate_version=candidate_version,
+        candidate_policy=policy,
         treatment_share=settings.ab_treatment_share if candidate is not None else 0.0,
         ab_salt=settings.ab_salt,
     )
@@ -119,24 +127,42 @@ def build_candidate(settings: Settings, bundle: ServingBundle) -> tuple[OnnxMode
     It must read the same inputs (columns and history) as the champion, because both score
     the same encoded tensors. Returns ``(None, "")`` when no candidate is configured.
     """
+    model, label, _ = _candidate(settings, bundle)
+    return model, label
+
+
+def _candidate(
+    settings: Settings, bundle: ServingBundle
+) -> tuple[OnnxModel | None, str, StudentPolicy | None]:
     if settings.candidate_dir is None:
         if settings.ab_treatment_share:
             msg = "FRAUDLENS_AB_TREATMENT_SHARE needs FRAUDLENS_CANDIDATE_DIR"
             raise ValueError(msg)
-        return None, ""
+        return None, "", None
     card = json.loads((settings.candidate_dir / "student.json").read_text(encoding="utf-8"))
     expected = {
         "numeric_columns": list(bundle.scaler.columns),
         "categorical_columns": [v.column for v in bundle.vocabularies],
         "vocab_sizes": [v.size for v in bundle.vocabularies],
         "history": bundle.history,
+        "encoder_hash": bundle.encoder_hash,
+        "data_version": bundle.data_version,
+        "feature_config": {
+            "label_delay_seconds": bundle.feature_config.label_delay.total_seconds(),
+            "prior_strength": bundle.feature_config.prior_strength,
+        },
     }
     found = {key: card.get(key) for key in expected}
     if found != expected:
         msg = f"the candidate in {settings.candidate_dir} reads other inputs than the bundle"
         raise ValueError(msg)
+    if file_sha256(settings.candidate_dir / "student.onnx") != card.get("onnx_sha256"):
+        raise ValueError("candidate ONNX checksum mismatch")
+    policy = StudentPolicy.load(card["policy"])
+    if policy.block_fpr > settings.max_block_fpr or policy.review_rate > settings.review_capacity:
+        raise ValueError("candidate exceeds deployment limits")
     label = f"{bundle.model_name}:{card.get('model_version', 'candidate')}"
-    return OnnxModel(settings.candidate_dir / "student.onnx"), label
+    return OnnxModel(settings.candidate_dir / "student.onnx"), label, policy
 
 
 def build_app(settings: Settings | None = None) -> FastAPI:
@@ -167,5 +193,6 @@ def start_scoring_service(settings: Settings) -> ScoringService:
         except FeatureStoreUnavailableError:
             log.warning("demo customers not seeded: the feature store cannot be reached")
         else:
+            service.demo_seeded = True
             log.info("demo customers seeded", extra={"transactions": added})
     return service

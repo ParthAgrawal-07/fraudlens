@@ -56,6 +56,14 @@ class ArmRecall:
         return self.caught / self.frauds if self.frauds else math.nan
 
 
+def review_indices(scores: npt.ArrayLike, rate: float) -> npt.NDArray[np.int64]:
+    """Allocate the exact same review slots to overall and slice metrics."""
+    s = np.asarray(scores, dtype=np.float64)
+    if not 0 < rate <= 1 or not np.isfinite(s).all():
+        raise ValueError("invalid review rate or scores")
+    return np.asarray(np.argsort(-s, kind="stable")[: math.ceil(rate * s.size)], dtype=np.int64)
+
+
 def recall_at_review_rate(
     arm: str, scores: npt.ArrayLike, labels: npt.ArrayLike, rate: float
 ) -> ArmRecall:
@@ -70,16 +78,15 @@ def recall_at_review_rate(
         raise ValueError(msg)
     if s.size == 0:
         return ArmRecall(arm, 0, 0, 0, math.nan)
-    k = max(1, math.ceil(rate * s.size))
-    order = np.argsort(-s, kind="stable")
+    order = review_indices(s, rate)
     flagged = np.zeros(s.size, dtype=bool)
-    flagged[order[:k]] = True
+    flagged[order] = True
     return ArmRecall(
         arm=arm,
         transactions=int(s.size),
         frauds=int(y.sum()),
         caught=int((flagged & y).sum()),
-        threshold=float(s[order[k - 1]]),
+        threshold=float(s[order[-1]]),
     )
 
 
@@ -120,16 +127,42 @@ def compare_recall(
     se = math.sqrt(p1 * (1 - p1) / n1 + p2 * (1 - p2) / n2)
     base = min(max(p1, 1 / (2 * n1)), 1 - 1 / (2 * n1))  # keep the variance off zero
     mde = (z_alpha + _NORMAL.inv_cdf(power)) * math.sqrt(base * (1 - base) * (1 / n1 + 1 / n2))
+    lower, upper = diff - z_alpha * se, diff + z_alpha * se
+    if min(n1, n2) < 30 or se == 0:
+        # Conservative difference interval from two Wilson score intervals.
+        def interval(p: float, n: int) -> tuple[float, float]:
+            scale = 1 + z_alpha**2 / n
+            centre = (p + z_alpha**2 / (2 * n)) / scale
+            half = z_alpha * math.sqrt(p * (1 - p) / n + z_alpha**2 / (4 * n * n)) / scale
+            return centre - half, centre + half
+
+        left, right = interval(p1, n1), interval(p2, n2)
+        lower, upper = right[0] - left[1], right[1] - left[0]
+    if min(n1, n2) < 30:
+        p_value = _fisher(n1, n2, control.caught, treatment.caught)
     return Comparison(
         control=control,
         treatment=treatment,
         difference=diff,
-        ci_low=diff - z_alpha * se,
-        ci_high=diff + z_alpha * se,
+        ci_low=lower,
+        ci_high=upper,
         z=z,
         p_value=p_value,
         mde=mde,
     )
+
+
+def _fisher(n: int, m: int, x: int, y: int) -> float:
+    """Two-sided Fisher exact test, enumerating at most 30 possible tables."""
+    if n > m:
+        return _fisher(m, n, y, x)
+    total = x + y
+
+    def weight(k: int) -> int:
+        return math.comb(total, k) * math.comb(n + m - total, n - k)
+
+    observed = weight(x)
+    return sum(w for k in range(n + 1) if (w := weight(k)) <= observed) / math.comb(n + m, n)
 
 
 def frauds_needed(
@@ -150,6 +183,8 @@ def decide(comparison: Comparison, *, margin: float = 0.0) -> Verdict:
     """ADR-0017: promote only when the treatment is significantly better by more than
     ``margin``; keep the champion when it is significantly better; otherwise keep
     collecting (the champion keeps serving meanwhile)."""
+    if min(comparison.control.frauds, comparison.treatment.frauds) < 30:
+        return "inconclusive"
     if comparison.ci_low > margin and comparison.significant:
         return "promote"
     if comparison.ci_high < 0 and comparison.significant:

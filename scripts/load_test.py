@@ -183,6 +183,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--data-dir", type=Path, default=Path("data"))
     parser.add_argument("--notes", default="", help="a line about how the API was run")
     parser.add_argument("--output", type=Path, default=Path("docs/perf/v1-load.md"))
+    parser.add_argument(
+        "--enforce",
+        action="store_true",
+        help="Fail on missed p99, errors or insufficient throughput",
+    )
+    parser.add_argument(
+        "--min-throughput", type=float, default=0.9, help="Minimum achieved fraction of target RPS"
+    )
     args = parser.parse_args(argv)
     os.environ["FRAUDLENS_DATA_DIR"] = str(args.data_dir)
     steps = []
@@ -203,6 +211,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         encoding="utf-8",
     )
     print(f"wrote {args.output}")
+    if args.enforce and any(
+        s.failures
+        or s.requests <= 0
+        or not (s.p99 <= args.p99_budget_ms and s.rps >= args.min_throughput * s.target)
+        for s in steps
+    ):
+        return 1
     return 0
 
 

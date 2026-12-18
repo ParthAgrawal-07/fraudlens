@@ -5,7 +5,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import shutil
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from types import ModuleType
 
@@ -140,9 +140,24 @@ def test_retrain_writes_a_drop_in_candidate_and_registers_it(workspace: Path) ->
         bundle.model_version
     )
 
-    previous, new = promote.promote(client)
+    evidence = workspace / "ab.json"
+    first = datetime.fromisoformat(card["window"]["labels_until"])
+    proof = {
+        "eligible": True,
+        "versions": {"control": bundle.label, "treatment": f"{REGISTERED_MODEL}:{version}"},
+        "first_event_time": first.isoformat(),
+    }
+    report = {"verdict": "promote", "evidence": proof}
+    with pytest.raises(ValueError, match="fresh holdout"):
+        promote.validate_evidence(report, card, bundle.model_version, str(version))
+    proof["first_event_time"] = (first + timedelta(seconds=1)).isoformat()
+    evidence.write_text(json.dumps(report), encoding="utf-8")
+    previous, new = promote.deploy(settings, client, evidence, None)
     assert (previous, new) == (bundle.model_version, card["model_version"])
     assert str(client.get_model_version_by_alias(REGISTERED_MODEL, "champion").version) == new
+    assert ServingBundle.load(settings.bundle_dir).model_version == new
+    assert promote.deploy(settings, client, evidence, previous) == (new, previous)
+    assert ServingBundle.load(settings.bundle_dir).label == bundle.label
 
 
 def test_ab_analysis_reads_arms_and_shadow_scores(tmp_path: Path) -> None:
@@ -170,6 +185,19 @@ def test_ab_analysis_reads_arms_and_shadow_scores(tmp_path: Path) -> None:
     assert data["verdict"] == "promote"
     assert data["shadow"]["candidate"]["caught"] > data["shadow"]["champion"]["caught"]
     assert "Verdict: promote" in report
+
+    assert not data["evidence"]["eligible"]
+    fresh = log.with_columns(
+        pl.Series("transaction_id", range(n)),
+        pl.Series("customer_cluster", [str(i) for i in range(n)]),
+        pl.lit(REFERENCE_START).alias("event_time"),
+        pl.Series("model_version", np.where(arm == TREATMENT, "student:2", "student:1")),
+    )
+    _, checked = ab.analyse(fresh, 0.1)
+    assert checked["evidence"]["eligible"]
+    assert checked["evidence"]["cluster_interval"][0] > 0
+    duplicated = pl.concat([fresh, fresh.head(1)])
+    assert not ab.analyse(duplicated, 0.1)[1]["evidence"]["eligible"]
 
     path = tmp_path / "run.parquet"
     log.with_columns(pl.lit(CONTROL).alias("arm")).write_parquet(path)

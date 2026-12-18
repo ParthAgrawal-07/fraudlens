@@ -95,9 +95,10 @@ def load_current(settings: Settings, source: str, window: int) -> pl.DataFrame:
 def tested_columns(reference: pl.DataFrame, current: pl.DataFrame) -> tuple[list[str], list[str]]:
     """Numeric and categorical columns present in the current window and the reference."""
     numeric, categorical = [], []
-    for column, dtype in current.schema.items():
+    for column, observed in current.schema.items():
         if column in NOT_TESTED or column == SCORE or column not in reference:
             continue
+        dtype = reference.schema[column] if observed == pl.Null else observed
         if dtype.is_numeric() or dtype == pl.Null:
             numeric.append(column)
         elif dtype == pl.String:

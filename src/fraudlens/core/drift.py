@@ -323,9 +323,13 @@ def detect_drift(
     for item in pending:
         adjusted: float | None = item.get("p_adjusted")
         if item["test"] == "ks":
-            drifted = adjusted is not None and adjusted < config.alpha
+            drifted = (adjusted is not None and adjusted < config.alpha) or item[
+                "psi"
+            ] > config.psi_threshold
         else:
             drifted = item["psi"] > config.psi_threshold
+        if item["current_missing"] == 1 and item["reference_missing"] < 1:
+            drifted = True
         columns.append(ColumnDrift(**{"p_adjusted": None, **item, "drifted": drifted}))
     columns.sort(key=lambda c: (not c.drifted, not c.key, -c.psi))
     return DriftReport(

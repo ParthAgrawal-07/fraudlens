@@ -12,14 +12,15 @@ its thread pool instead of on the event loop.
 from __future__ import annotations
 
 import logging
+import os
 from collections.abc import AsyncIterator, Callable
-from contextlib import asynccontextmanager
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from typing import Any
 
 from fastapi import FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse
-from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
+from prometheus_client import CONTENT_TYPE_LATEST, CollectorRegistry, generate_latest, multiprocess
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from fraudlens.api.landing import landing_page
@@ -34,6 +35,7 @@ from fraudlens.api.schemas import (
     ScoreOut,
     TransactionIn,
 )
+from fraudlens.api.score_buffer import ScoreBuffer
 from fraudlens.core.features import (
     FeatureStoreUnavailableError,
     OutOfOrderEventError,
@@ -52,9 +54,9 @@ RETRY_AFTER = "1"
 ServiceFactory = Callable[[], ScoringService]
 
 
-def create_app(service_factory: ServiceFactory, *, title: str = "FraudLens") -> FastAPI:
-    metrics = ApiMetrics()
-
+def _lifespan(
+    service_factory: ServiceFactory, metrics: ApiMetrics
+) -> Callable[[FastAPI], AbstractAsyncContextManager[None]]:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         service = service_factory()
@@ -65,14 +67,29 @@ def create_app(service_factory: ServiceFactory, *, title: str = "FraudLens") -> 
             "model loaded",
             extra={"model_version": service.model_version, "data_version": bundle.data_version},
         )
-        yield
-        app.state.service = None
+        sink = getattr(service, "score_log", None)
+        buffer = ScoreBuffer(sink, metrics.dropped.inc) if sink is not None else None
+        if buffer:
+            service.score_log = buffer
+        try:
+            yield
+        finally:
+            if buffer:
+                buffer.close()
+                service.score_log = sink
+            app.state.service = None
+
+    return lifespan
+
+
+def create_app(service_factory: ServiceFactory, *, title: str = "FraudLens") -> FastAPI:
+    metrics = ApiMetrics()
 
     app = FastAPI(
         title=title,
         version="1",
         summary="Real-time card fraud scoring with reasons.",
-        lifespan=lifespan,
+        lifespan=_lifespan(service_factory, metrics),
     )
     app.state.service = None
     app.state.metrics = metrics
@@ -93,6 +110,8 @@ def create_app(service_factory: ServiceFactory, *, title: str = "FraudLens") -> 
         result = service.score(transaction.to_event())
         metrics.decisions.labels(result.decision.value).inc()
         metrics.score.observe(result.fraud_probability)
+        if result.candidate_failed:
+            metrics.fallbacks.inc()
         if result.shadow_probability is not None:
             metrics.arm_decisions.labels(result.arm, result.decision.value).inc()
             metrics.shadow_score.observe(result.shadow_probability)
@@ -141,7 +160,12 @@ def create_app(service_factory: ServiceFactory, *, title: str = "FraudLens") -> 
     def home(request: Request) -> HTMLResponse:
         """A small page with a scoring form and curl examples (FL-22)."""
         service: ScoringService | None = request.app.state.service
-        return HTMLResponse(landing_page(service.model_version if service else None))
+        return HTMLResponse(
+            landing_page(
+                service.model_version if service else None,
+                seeded=bool(service and service.demo_seeded),
+            )
+        )
 
     @app.get("/health", response_model=HealthOut)
     def health() -> HealthOut:
@@ -163,7 +187,11 @@ def create_app(service_factory: ServiceFactory, *, title: str = "FraudLens") -> 
 
     @app.get("/metrics", include_in_schema=False)
     def prometheus() -> Response:
-        return Response(generate_latest(metrics.registry), media_type=CONTENT_TYPE_LATEST)
+        registry = metrics.registry
+        if os.environ.get("PROMETHEUS_MULTIPROC_DIR"):
+            registry = CollectorRegistry()
+            multiprocess.MultiProcessCollector(registry)  # type: ignore[no-untyped-call]
+        return Response(generate_latest(registry), media_type=CONTENT_TYPE_LATEST)
 
     return app
 

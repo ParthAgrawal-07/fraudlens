@@ -18,6 +18,7 @@ one; ``scripts/replay.py`` (``make replay``) wires them to httpx and Parquet.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import itertools
 import math
 import random
@@ -59,6 +60,7 @@ class AttackConfig:
     min_amount: float = 1.0
     max_amount: float = 20.0
     seed: int = 42
+    id_offset: int = 0
 
     def __post_init__(self) -> None:
         if self.start_seconds < 0:
@@ -113,6 +115,7 @@ class ReplayRecord:
     model_version: str | None = None
     error: str | None = None
     arm: str | None = None  # FL-21: control or treatment while an A/B test runs
+    customer_cluster: str | None = None
     shadow_probability: float | None = None  # FL-21: the other model's score
 
 
@@ -191,7 +194,7 @@ def velocity_attack(
     victims = rng.sample(users, min(config.users, len(users)))
     span = timedelta(minutes=config.minutes)
     injected: list[dict[str, Any]] = []
-    next_id = ATTACK_ID_BASE
+    next_id = ATTACK_ID_BASE + config.id_offset
     for v, user in enumerate(victims):
         offsets = sorted(rng.random() for _ in range(config.per_user))
         start = anchor + timedelta(seconds=rng.random() * 60)
@@ -427,5 +430,8 @@ def _record(
         ),
         error=error,
         arm=str(body["arm"]) if item.kind == "score" and "arm" in body else None,
+        customer_cluster=hashlib.sha256(str(item.body["user_key"]).encode()).hexdigest()
+        if item.body.get("user_key") is not None
+        else None,
         shadow_probability=float(shadow) if isinstance(shadow, int | float) else None,
     )

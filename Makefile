@@ -13,7 +13,7 @@ DATA_DIR ?= $(or $(FRAUDLENS_DATA_DIR),data)
 FIXTURE_DATA_DIR ?= build/fixture-data
 export FRAUDLENS_DATA_DIR := $(DATA_DIR)
 
-.PHONY: help install fmt lint typecheck arch test test-slow check docs-check data data-fixture splits eda eval-dummy features sequences train-lr train-transformer train-gru train-lgbm compare ensemble ensemble-check student skew bundle serve image load-test replay drift retrain ab-analysis promote fixture-model release-bundle probe monitoring shap-report mlflow-ui clean
+.PHONY: help install fmt lint typecheck arch test test-slow check docs-check data data-fixture splits eda eval-dummy features sequences train-lr train-transformer train-gru train-lgbm compare ensemble ensemble-check student skew bundle serve image load-test replay drift retrain ab-analysis promote fixture-model release-bundle probe monitoring shap-report mlflow-ui clean bench-compare
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-14s %s\n", $$1, $$2}'
@@ -119,6 +119,10 @@ bundle: ## Serving bundle for the API (run make student first): student ONNX, sc
 PORT ?= 8000
 WORKERS ?= 1
 serve: ## Run the scoring API on PORT against FRAUDLENS_REDIS_URL with the bundle in bundle/ (run make bundle first)
+	@set -e; if (( $(WORKERS) > 1 )); then \
+	  metrics_dir=$$(mktemp -d); export PROMETHEUS_MULTIPROC_DIR="$$metrics_dir"; \
+	  trap 'rm -rf -- "$$metrics_dir"' EXIT; \
+	fi; \
 	$(RUN) uvicorn fraudlens.bootstrap:build_app --factory --host 127.0.0.1 --port $(PORT) --workers $(WORKERS) --no-access-log
 
 IMAGE ?= fraudlens-api:dev
@@ -151,6 +155,9 @@ probe: ## Cold start and p50/p99 of a deployed API from this machine (FL-22): ma
 	@test -n "$(PROBE_URL)" || { echo "set PROBE_URL, e.g. make probe PROBE_URL=https://fraudlens-api.onrender.com"; exit 2; }
 	$(RUN) python scripts/probe.py --url $(PROBE_URL) --requests $(PROBE_REQUESTS)
 
+bench-compare: ## Compare registered LightGBM, served ONNX and temporary int8 on late validation
+	$(RUN) python scripts/bench_compare.py
+
 LOAD_HOST ?= http://127.0.0.1:$(PORT)
 LOAD_STEPS ?= 25 50 100 200 300 400
 LOAD_SECONDS ?= 30
@@ -182,7 +189,6 @@ ab-analysis: ## Champion vs candidate from a replay against an API with FRAUDLEN
 
 promote: ## Make the MLflow candidate the champion and rebuild bundle/ from it (after ab-analysis says promote)
 	$(RUN) python -m fraudlens.training.promote
-	$(MAKE) bundle BUNDLE_FLAGS="--model-version champion $(BUNDLE_FLAGS)"
 
 monitoring: ## API + Redis + Prometheus (localhost:9090) + Grafana (localhost:3000, dashboard "FraudLens")
 	docker compose --profile monitoring up --build -d

@@ -3,11 +3,11 @@
 [![CI](https://github.com/ParthAgrawal-07/fraudlens/actions/workflows/ci.yml/badge.svg)](https://github.com/ParthAgrawal-07/fraudlens/actions/workflows/ci.yml)
 [![Nightly](https://github.com/ParthAgrawal-07/fraudlens/actions/workflows/nightly.yml/badge.svg)](https://github.com/ParthAgrawal-07/fraudlens/actions/workflows/nightly.yml)
 
-A real-time fraud scoring service: point-in-time-correct features, a tuned LightGBM baseline,
-a Temporal Transformer written from scratch, a distilled ONNX model served under 50 ms p99,
-and drift detection with safe retraining. Everything is reproducible from `make` targets.
+FraudLens scores card payments with a distilled ONNX model, explains its decisions
+and monitors drift. It includes a LightGBM baseline, a Temporal Transformer and a GRU.
 
-> Status: Sprint 1 (foundation, data and evaluation harness) in review.
+**Upgrading to bundle format 2** requires rebuilding the training artifacts and warming
+a fresh Redis namespace. See the [migration and rollback steps](docs/adr/0019-serving-policy-and-rollout.md).
 
 ## Quick start
 
@@ -83,7 +83,9 @@ until `make ensemble` scores it once.
   transactions plus an MLP on the current one), trained on the labels and the ensemble's
   calibrated scores, exported to ONNX and checked against PyTorch to 1e-4. Compares teacher
   and student PR-AUC and CPU latency in [reports/distillation.md](reports/distillation.md)
-  and registers `fraudlens-student`. See
+  and registers `fraudlens-student`. The exported model gets its own calibration and
+  decision thresholds on later validation rows. Review capacity defaults to 2%.
+  See
   [ADR-0011](docs/adr/0011-distilled-onnx-student.md).
 - `make train-lr`: logistic regression baseline (imputation, scaling, one-hot, balanced
   class weights).
@@ -139,10 +141,16 @@ docker compose up --build        # the API image (no training dependencies) with
 make load-test                   # Locust at increasing rates -> docs/perf/v1-load.md
 ```
 
-Reasons come from a ridge surrogate of the student's logit, whose fidelity is reported in
-`reports/bundle.md`; the design is in [ADR-0013](docs/adr/0013-scoring-api.md). On the
-fixture, p99 stays under 50 ms up to 100 requests/s on one worker and 300 on two, with
-Locust and Redis on the same 4 CPUs ([load test](docs/perf/v1-load.md)).
+Open `/` to submit demo payments and inspect risk, approximate reasons, latency and JSON.
+The champion's ridge surrogate explains each score. The response identifies it in
+`explanation_model` and marks candidate failures in `candidate_failed`.
+See `reports/bundle.md` for surrogate fidelity and the measured policy rates.
+
+The target is **50 ms p99**. The [recorded load test](docs/perf/v1-load.md) exceeded
+that target even at 25 requests/s. Nightly checks now fail on request errors, p99 over
+50 ms or throughput below 90% of target. Run `make bench-compare` to compare LightGBM,
+the calibrated ONNX student and temporary int8 inference on the same validation rows.
+The result in `reports/serving_comparison.json` excludes Redis and HTTP.
 
 ## Live demo on Render
 
@@ -223,14 +231,17 @@ MLflow with the alias `candidate`. The API then scores with both models:
 make retrain                                         # -> bundle/candidate/, reports/retrain.md
 FRAUDLENS_CANDIDATE_DIR=bundle/candidate make serve  # shadow: candidate scored and logged, never used
 FRAUDLENS_CANDIDATE_DIR=bundle/candidate FRAUDLENS_AB_TREATMENT_SHARE=0.5 make serve  # A/B by card
-make ab-analysis AB_LOG=build/replay/run.parquet     # recall at a 2% review rate per arm -> reports/ab/
-make promote                                         # champion alias -> candidate, rebuild bundle/
+# In a second terminal, against the A/B instance with fresh Redis state
+make replay REPLAY_FLAGS="--candidate-dir bundle/candidate --log build/replay/ab.parquet"
+make ab-analysis AB_LOG=build/replay/ab.parquet
+make promote                         # only after an eligible A/B result
 ```
 
-Answers carry `arm` and `shadow_probability`. The analysis runs a two-proportion z-test,
-a 95% interval and the minimum detectable effect, and promotes only when the interval is
-above zero ([ADR-0017](docs/adr/0017-shadow-ab-rollout.md),
-[the attack demo](docs/drift_demo.md)).
+Answers carry `arm` and `shadow_probability`. Promotion requires fresh, complete
+evidence for the registered versions and a positive customer-level bootstrap interval.
+Restart without candidate settings after promotion. See
+[ADR-0019](docs/adr/0019-serving-policy-and-rollout.md) and
+[the attack demo](docs/drift_demo.md).
 
 ## Results so far
 

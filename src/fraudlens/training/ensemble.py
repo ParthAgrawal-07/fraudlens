@@ -43,7 +43,6 @@ from mlflow.tracking import MlflowClient
 from sklearn.linear_model import LogisticRegression
 
 from fraudlens.adapters.lightgbm_model import LightgbmModel
-from fraudlens.adapters.mlflow_registry import MlflowModelRegistry
 from fraudlens.adapters.mlflow_sink import MlflowMetricsSink
 from fraudlens.bootstrap import build_metrics_sink
 from fraudlens.config import Settings
@@ -61,11 +60,10 @@ from fraudlens.core.ensemble import (
 )
 from fraudlens.core.evaluation import CostMatrix, EvalResult, FloatArray, operating_point
 from fraudlens.core.layout import DataLayout
-from fraudlens.core.versioning import read_version
+from fraudlens.core.versioning import file_sha256, read_version
 from fraudlens.models import MODEL_KINDS, ModelKind
 from fraudlens.training.checkpoints import load_checkpoint
-from fraudlens.training.compare import checkpoint_paths
-from fraudlens.training.lgbm import REGISTERED_MODEL as LGBM_MODEL
+from fraudlens.training.compare import checkpoint_paths, load_lightgbm
 from fraudlens.training.model_run import evaluate_scores, load_split
 from fraudlens.training.provenance import run_tags
 from fraudlens.training.reporting import append_comparison_row, calibration_json
@@ -141,6 +139,8 @@ def sequence_scores(
     target = resolve_device(device)
     for _, path in paths:
         checkpoint = load_checkpoint(path, target)
+        if any(checkpoint.info.get(k) != v for k, v in store.metadata.checkpoint_inputs().items()):
+            raise ValueError(f"stale checkpoint inputs in {path}; retrain {kind}")
         if checkpoint.max_len != store.metadata.max_len:
             msg = f"{path} was trained on max_len {checkpoint.max_len}; rebuild or retrain"
             raise ValueError(msg)
@@ -225,6 +225,21 @@ def check_test_unused(settings: Settings, *, allow_reuse: bool) -> dict[str, Any
     if not path.exists():
         return None
     earlier: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
+    layout = DataLayout(settings.data_dir)
+    signature = file_sha256(layout.gold_split("test"))
+    records = [*earlier.get("previous", []), {k: v for k, v in earlier.items() if k != "previous"}]
+    match = next(
+        (
+            item
+            for item in reversed(records)
+            if item["data_version"] == read_version(layout.version_file)
+            and item.get("test_hash", signature) == signature
+        ),
+        None,
+    )
+    if match is None:
+        return None
+    earlier = match
     if not allow_reuse:
         msg = (
             f"the test split was already evaluated ({path}: run {earlier.get('run_id')!r} at "
@@ -242,14 +257,12 @@ def run(
     layout = DataLayout(settings.data_dir)
     earlier = check_test_unused(settings, allow_reuse=config.allow_test_reuse)
     costs = CostMatrix(false_alarm_cost=settings.false_alarm_cost)
-    registry = MlflowModelRegistry(settings.mlflow_tracking_uri)
-    lgbm_version = registry.resolve(LGBM_MODEL, config.lgbm_version)
-    lgbm = registry.load(LGBM_MODEL, lgbm_version)
+    lgbm, lgbm_source = load_lightgbm(settings, config.lgbm_version)
     store = SequenceStore.open(layout)
 
     frames: dict[str, pl.DataFrame] = {}
     columns: dict[str, dict[str, FloatArray]] = {}
-    sources: dict[str, str] = {LGBM_INPUT: f"{LGBM_MODEL} v{lgbm_version}"}
+    sources: dict[str, str] = {LGBM_INPUT: lgbm_source}
     for split in SPLITS:
         frame = load_split(layout, split)
         _check_aligned(frame, store, split)
@@ -388,10 +401,17 @@ def write_teacher_scores(
 
 def _write_guard(settings: Settings, *, run_id: str, data_version: str, result: EvalResult) -> None:
     settings.reports_dir.mkdir(parents=True, exist_ok=True)
-    _guard_path(settings).write_text(
+    path = _guard_path(settings)
+    previous = []
+    if path.exists():
+        old = json.loads(path.read_text(encoding="utf-8"))
+        previous = [*old.pop("previous", []), old]
+    path.write_text(
         json.dumps(
             {
                 "model": REGISTERED_MODEL,
+                "test_hash": file_sha256(DataLayout(settings.data_dir).gold_split("test")),
+                "previous": previous,
                 "run_id": run_id,
                 "data_version": data_version,
                 "evaluated_at": datetime.now(UTC).isoformat(timespec="seconds"),

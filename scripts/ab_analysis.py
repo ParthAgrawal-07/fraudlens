@@ -177,6 +177,60 @@ def render(  # noqa: PLR0917 - one call site, every part of the report
     return "\n".join(lines) + "\n"
 
 
+def _bootstrap(part: pl.DataFrame, rate: float, rng: np.random.Generator) -> np.ndarray:
+    """Draw whole customers with replacement and recompute the review quota on every draw."""
+    ranked = part.sort("fraud_probability", descending=True, maintain_order=True)
+    _, index = np.unique(ranked["customer_cluster"].to_numpy(), return_inverse=True)
+    size = int(index.max()) + 1
+    fraud = ranked["is_fraud"].to_numpy().astype(bool)
+    values = np.empty(500)
+    for i in range(values.size):
+        weights = np.bincount(rng.integers(size, size=size), minlength=size)[index]
+        ends = np.cumsum(weights)
+        slots = math.ceil(ends[-1] * rate)
+        selected = np.minimum(weights, np.maximum(0, slots - ends + weights))
+        values[i] = selected[fraud].sum() / max(1, weights[fraud].sum())
+    return values
+
+
+def evidence(rows: pl.DataFrame, rate: float) -> dict[str, Any]:
+    """Legacy or incomplete logs are useful descriptively but cannot authorise a rollout."""
+    required = {
+        "customer_cluster",
+        "model_version",
+        "transaction_id",
+        "event_time",
+        "arm",
+        "shadow_probability",
+    }
+    rejected = {"eligible": False}
+    if not required.issubset(rows.columns) or any(rows[k].null_count() for k in required):
+        return rejected
+    if (
+        rows["transaction_id"].n_unique() != rows.height
+        or set(rows["arm"]) != {CONTROL, TREATMENT}
+        or rows.unique(["customer_cluster", "arm"]).height != rows["customer_cluster"].n_unique()
+    ):
+        return rejected
+    rng = np.random.default_rng(42)
+    versions, samples, counts = {}, {}, {}
+    for arm in (CONTROL, TREATMENT):
+        part = rows.filter(pl.col("arm") == arm)
+        counts[arm] = part.filter(pl.col("is_fraud") == 1)["customer_cluster"].n_unique()
+        if part["model_version"].n_unique() != 1 or counts[arm] < 30:
+            return rejected
+        versions[arm] = part["model_version"][0]
+        samples[arm] = _bootstrap(part, rate, rng)
+    low, high = np.quantile(samples[TREATMENT] - samples[CONTROL], [0.025, 0.975])
+    return {
+        "eligible": bool(low > 0 and versions[CONTROL] != versions[TREATMENT]),
+        "versions": versions,
+        "fraud_customers": counts,
+        "first_event_time": str(rows["event_time"].min()),
+        "cluster_interval": [float(low), float(high)],
+    }
+
+
 def analyse(log: pl.DataFrame, rate: float) -> tuple[str, dict[str, Any]]:
     rows = scored_rows(log)
     if "arm" not in rows.columns:  # a log from before FL-21
@@ -195,9 +249,22 @@ def analyse(log: pl.DataFrame, rate: float) -> tuple[str, dict[str, Any]]:
         if verdict == "inconclusive" and comparison.difference:
             needed = frauds_needed(arms[CONTROL].recall, comparison.difference)
     shadow = shadow_recalls(rows, rate)
+    proof = evidence(rows, rate)
+    proof["eligible"] = bool(
+        proof["eligible"]
+        and verdict == "promote"
+        and rows.height == log.filter(pl.col("kind") == "score").height
+    )
+    if "customer_cluster" in rows.columns and verdict == "promote" and not proof["eligible"]:
+        verdict = "inconclusive"
     periods = period_recalls(rows, rate)
     report = render(rate, arms, comparison, verdict, needed, shadow, periods)
+    if "cluster_interval" in proof:
+        low, high = proof["cluster_interval"]
+        report += f"\nCustomer bootstrap 95% interval {low:+.1%} to {high:+.1%}.\n"
+    report += f"\nEligible for promotion: {proof['eligible']}.\n"
     data: dict[str, Any] = {
+        "evidence": proof,
         "review_rate": rate,
         "arms": {k: asdict(v) for k, v in arms.items()},
         "comparison": None

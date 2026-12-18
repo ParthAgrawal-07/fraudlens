@@ -5,7 +5,7 @@ Run ``make student`` first. The bundle holds
 * the registered ``fraudlens-student`` (``student.onnx`` and its card ``student.json``);
 * ``scaler.json`` and ``vocabularies.json`` from ``gold/sequences`` (the token encoding the
   student was trained on);
-* the decision bands of the FL-15 ensemble the student was distilled from;
+* calibration and thresholds measured on this ONNX student;
 * ``surrogate.json``: a ridge regression on the student's logit that gives the reasons
   (ADR-0013), fitted on train rows and checked on validation rows;
 * ``bundle.json``: versions, history length and the feature config;
@@ -15,7 +15,7 @@ Run ``make student`` first. The bundle holds
 It also writes ``reports/bundle.md`` with the surrogate's fidelity. The Docker image copies
 the directory in (``FRAUDLENS_BUNDLE_DIR``, default ``bundle/``).
 
-Usage: ``python -m fraudlens.training.bundle [--model-version latest] [--rows 50000]
+Usage: ``python -m fraudlens.training.bundle [--model-version champion] [--rows 50000]
 [--alpha 0.001] [--output bundle] [--no-mlflow]``
 """
 
@@ -38,8 +38,8 @@ from fraudlens.adapters.mlflow_registry import MlflowModelRegistry
 from fraudlens.adapters.onnx_model import OnnxModel
 from fraudlens.bootstrap import build_metrics_sink
 from fraudlens.config import Settings
-from fraudlens.core.features import FeatureConfig
 from fraudlens.core.layout import DataLayout
+from fraudlens.core.policy import StudentPolicy
 from fraudlens.core.serving import (
     BUNDLE_FILE,
     ONNX_FILE,
@@ -50,7 +50,9 @@ from fraudlens.core.serving import (
     bundle_metadata,
 )
 from fraudlens.core.surrogate import LinearSurrogate, fit_surrogate, r2_score
-from fraudlens.models.student import STUDENT_INPUTS, last_slots
+from fraudlens.core.versioning import file_sha256
+from fraudlens.models.student import STUDENT_INPUTS
+from fraudlens.training.artifacts import parse_settings
 from fraudlens.training.distill import REGISTERED_MODEL, load_spec, to_numpy
 from fraudlens.training.provenance import run_tags
 from fraudlens.training.sequences import SequenceDataset, SequenceStore, sequences_dir
@@ -65,7 +67,7 @@ _EPS = 1e-6
 
 @dataclass(frozen=True)
 class BundleConfig:
-    model_version: str = "latest"
+    model_version: str = "champion"
     rows: int = 50_000  # train rows the surrogate is fitted on (a seeded sample)
     check_rows: int = 20_000  # validation rows its fidelity is measured on
     alpha: float = 1e-3
@@ -104,7 +106,7 @@ def student_rows(
     dataset = SequenceDataset(store, split)
     numeric, categorical, scores = [], [], []
     for start in range(0, indices.size, BATCH):
-        batch = last_slots(dataset.__getitems__(indices[start : start + BATCH].tolist()), history)
+        batch = dataset.gather(indices[start : start + BATCH].tolist(), history)
         arrays = to_numpy(batch)
         numeric.append(arrays["numeric"][:, -1])
         categorical.append(arrays["categorical"][:, -1].astype(np.int64))
@@ -140,9 +142,27 @@ def _replace_dir(source: Path, target: Path) -> None:
         if any(target.iterdir()) and not (target / BUNDLE_FILE).is_file():
             msg = f"{target} exists and is not a bundle; choose another --output"
             raise FileExistsError(msg)
-        shutil.rmtree(target)
+        # Keep the previous complete bundle until the new directory is in place.
+        with tempfile.TemporaryDirectory(dir=target.parent) as backup:
+            old = Path(backup) / "previous"
+            target.rename(old)
+            try:
+                source.rename(target)
+            except BaseException:
+                old.rename(target)
+                raise
+        return
     target.parent.mkdir(parents=True, exist_ok=True)
     shutil.move(str(source), str(target))
+
+
+def _policy(staging: Path, card: dict[str, Any], settings: Settings) -> StudentPolicy:
+    if file_sha256(staging / "student.onnx") != card.get("onnx_sha256"):
+        raise ValueError("student ONNX checksum mismatch")
+    policy = StudentPolicy.load(card["policy"])
+    if policy.block_fpr > settings.max_block_fpr or policy.review_rate > settings.review_capacity:
+        raise ValueError("registered student exceeds deployment limits")
+    return policy
 
 
 def run(
@@ -164,6 +184,15 @@ def run(
         staging = Path(tmp) / "bundle"
         staging.mkdir()
         version, card = registry.download_student(REGISTERED_MODEL, config.model_version, staging)
+        if (
+            card.get("encoder_hash") != meta.encoder_hash
+            or card.get("feature_config") != meta.feature_config
+            or card.get("data_version") != meta.data_version
+            or card.get("split_hashes") != meta.split_hashes
+            or spec.data_version != meta.data_version
+        ):
+            raise ValueError("stale student or encoder fingerprint; rebuild from matching data")
+        policy = _policy(staging, card, settings)
         _check_card(card, (meta.numeric_columns, meta.categorical_columns))
         if dict(card["teacher"]) != dict(spec.base_models):
             msg = (
@@ -178,6 +207,7 @@ def run(
 
         train_idx = _sample(meta.rows["train"], config.rows, config.seed)
         x_num, x_cat, p_train = student_rows(store, "train", train_idx, model, history)
+        p_train = policy.apply(p_train)
         surrogate = fit_surrogate(
             x_num,
             x_cat,
@@ -189,6 +219,7 @@ def run(
         )
         val_idx = _sample(meta.rows["val"], config.check_rows, config.seed + 1)
         v_num, v_cat, p_val = student_rows(store, "val", val_idx, model, history)
+        p_val = policy.apply(p_val)
         fidelity = _fidelity(surrogate, v_num, v_cat, p_val)
         surrogate = replace(surrogate, fidelity=fidelity)
         (staging / SURROGATE_FILE).write_text(surrogate.to_json(), encoding="utf-8")
@@ -201,11 +232,16 @@ def run(
             model_version=version,
             data_version=meta.data_version,
             history=history,
-            feature_config=FeatureConfig(),  # what make features / make sequences use
-            bands=spec.bands,
+            feature_config=parse_settings(meta.feature_config),
+            bands=policy.bands,
             categorical_columns=meta.categorical_columns,
             created_at=datetime.now(UTC),
-            extra={"teacher": dict(spec.base_models), "surrogate_fidelity": fidelity},
+            extra={
+                "policy": policy.to_dict(),
+                "checksums": {p.name: file_sha256(p) for p in staging.iterdir() if p.is_file()},
+                "teacher": dict(spec.base_models),
+                "surrogate_fidelity": fidelity,
+            },
         )
         (staging / BUNDLE_FILE).write_text(json.dumps(document, indent=2), encoding="utf-8")
         ServingBundle.load(staging)  # the API must be able to read what we wrote
@@ -255,6 +291,9 @@ def _fidelity(
 
 def render_report(bundle: ServingBundle, fidelity: dict[str, float], run_id: str) -> str:
     files = sorted(p for p in bundle.directory.iterdir() if p.is_file())
+    policy = bundle.policy
+    if policy is None:
+        raise ValueError("missing serving policy")
     sizes = "\n".join(f"| `{p.name}` | {p.stat().st_size:,} |" for p in files)
     return f"""# Serving bundle
 
@@ -269,6 +308,8 @@ Built by `make bundle` for the scoring API (FL-18). MLflow run: `{run_id or "not
 | Prior strength | {bundle.feature_config.prior_strength:g} |
 | Review at | {bundle.bands.review_at:.4f} |
 | Block at | {bundle.bands.block_at:.4f} |
+| Policy sample block FPR | {policy.block_fpr:.2%} of {policy.legitimate} legitimate rows |
+| Policy sample reviewed | {policy.review_rate:.2%} |
 
 ## Explanation surrogate
 

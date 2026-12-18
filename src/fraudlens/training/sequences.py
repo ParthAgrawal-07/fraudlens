@@ -22,7 +22,7 @@ from __future__ import annotations
 import argparse
 import json
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import timedelta
 from pathlib import Path
 from typing import Any, cast
@@ -35,7 +35,7 @@ from torch.utils.data import DataLoader, Dataset
 
 from fraudlens.bootstrap import build_metrics_sink
 from fraudlens.config import Settings
-from fraudlens.core.features import FEATURE_SPECS, FeatureConfig, compute_features
+from fraudlens.core.features import FeatureConfig
 from fraudlens.core.layout import DataLayout
 from fraudlens.core.model_inputs import add_row_features
 from fraudlens.core.sequences import (
@@ -52,7 +52,14 @@ from fraudlens.core.sequences import (
     log_time_gaps,
     user_histories,
 )
-from fraudlens.core.versioning import read_version
+from fraudlens.core.versioning import data_version, read_version
+from fraudlens.training.artifacts import (
+    cached_features,
+    feature_path,
+    feature_settings,
+    split_signature,
+    validate_features,
+)
 from fraudlens.training.model_run import model_inputs_for
 from fraudlens.training.provenance import run_tags
 from fraudlens.training.splits import SPLITS
@@ -78,6 +85,17 @@ class SequenceMetadata:
     numeric_width: int
     data_version: str
     rows: Mapping[str, int]
+    feature_config: dict[str, float] = field(default_factory=dict)
+    encoder_hash: str = ""
+    split_hashes: dict[str, str] = field(default_factory=dict)
+
+    def checkpoint_inputs(self) -> dict[str, str]:
+        return {
+            "data_version": self.data_version,
+            "encoder_hash": self.encoder_hash,
+            "feature_config": json.dumps(self.feature_config, sort_keys=True),
+            "split_hashes": json.dumps(self.split_hashes, sort_keys=True),
+        }
 
     def to_json(self) -> str:
         return json.dumps(
@@ -89,6 +107,9 @@ class SequenceMetadata:
                 "numeric_width": self.numeric_width,
                 "data_version": self.data_version,
                 "rows": dict(self.rows),
+                "feature_config": self.feature_config,
+                "encoder_hash": self.encoder_hash,
+                "split_hashes": self.split_hashes,
             },
             indent=2,
         )
@@ -103,6 +124,9 @@ class SequenceMetadata:
             vocab_sizes=tuple(int(v) for v in raw["vocab_sizes"]),
             numeric_width=int(raw["numeric_width"]),
             data_version=str(raw["data_version"]),
+            feature_config=raw["feature_config"],
+            encoder_hash=raw["encoder_hash"],
+            split_hashes=raw["split_hashes"],
             rows={str(k): int(v) for k, v in raw["rows"].items()},
         )
 
@@ -126,7 +150,7 @@ class SplitArrays:
 def timeline(layout: DataLayout, config: FeatureConfig) -> pl.DataFrame:
     """Silver with FL-7 features and row-local columns, in silver row order."""
     silver = pl.read_parquet(layout.silver_transactions)
-    features = compute_features(silver, FEATURE_SPECS, config)
+    features = cached_features(layout, silver, config)
     joined = silver.join(features, on="transaction_id", how="left", maintain_order="left")
     return add_row_features(joined)
 
@@ -139,7 +163,13 @@ def build(
     min_count: int = 1,
 ) -> SequenceMetadata:
     """Write ``gold/sequences/`` and return its metadata."""
-    frame = timeline(layout, feature_config or FeatureConfig())
+    config = feature_config or FeatureConfig()
+    for split in SPLITS:
+        if feature_path(layout, split).is_file() and validate_features(layout, split)[
+            "config"
+        ] != feature_settings(config):
+            raise ValueError("feature settings differ; rebuild features with matching settings")
+    frame = timeline(layout, config)
     split_ids = {
         name: pl.read_parquet(layout.gold_split(name), columns=["transaction_id"])["transaction_id"]
         for name in SPLITS
@@ -192,6 +222,9 @@ def build(
         numeric_width=scaler.width,
         data_version=read_version(layout.version_file),
         rows=rows_per_split,
+        feature_config=feature_settings(config),
+        encoder_hash=data_version([out / "scaler.json", out / "vocabularies.json"]),
+        split_hashes={name: split_signature(layout, name)["split"] for name in SPLITS},
     )
     (out / METADATA_FILE).write_text(metadata.to_json(), encoding="utf-8")
     return metadata
@@ -242,7 +275,18 @@ class SequenceStore:
 
     @classmethod
     def open(cls, layout: DataLayout) -> SequenceStore:
-        return cls(sequences_dir(layout))
+        directory = sequences_dir(layout)
+        store = cls(directory)
+        meta = store.metadata
+        if (
+            meta.data_version != read_version(layout.version_file)
+            or meta.encoder_hash
+            != data_version([directory / "scaler.json", directory / "vocabularies.json"])
+            or meta.split_hashes
+            != {name: split_signature(layout, name)["split"] for name in SPLITS}
+        ):
+            raise ValueError("stale sequence inputs; run make sequences")
+        return store
 
     def split(self, name: str) -> SplitArrays:
         def load(field_name: str) -> Any:
@@ -286,8 +330,12 @@ class SequenceDataset(Dataset[Batch]):
         return {key: value[0] for key, value in batch.items()}
 
     def __getitems__(self, indices: Sequence[int]) -> Batch:
+        return self.gather(indices, self.store.metadata.max_len)
+
+    def gather(self, indices: Sequence[int], limit: int) -> Batch:
+        """Slice history indices before gathering the wider token tensors."""
         idx = np.asarray(indices, dtype=np.int64)
-        history = np.asarray(self.arrays.history[idx], dtype=np.int64)
+        history = np.asarray(self.arrays.history[idx, -limit:], dtype=np.int64)
         current = np.asarray(self.arrays.rows[idx], dtype=np.int64)[:, None]
         rows = np.concatenate([history, current], axis=1)
         pad = rows == PAD_INDEX
@@ -297,7 +345,8 @@ class SequenceDataset(Dataset[Batch]):
         categorical = np.asarray(self.store.categorical[safe.ravel()]).reshape(*rows.shape, -1)
         categorical = np.where(pad[..., None], PAD_ID, categorical)
         gaps = np.concatenate(
-            [np.asarray(self.arrays.gaps[idx]), np.zeros((idx.size, 1), dtype=np.float32)], axis=1
+            [np.asarray(self.arrays.gaps[idx, -limit:]), np.zeros((idx.size, 1), dtype=np.float32)],
+            axis=1,
         )
         return {
             "numeric": torch.from_numpy(np.ascontiguousarray(numeric, dtype=np.float32)),
@@ -305,7 +354,9 @@ class SequenceDataset(Dataset[Batch]):
             "time_gap": torch.from_numpy(np.ascontiguousarray(gaps, dtype=np.float32)),
             "pad_mask": torch.from_numpy(pad),
             "label": torch.from_numpy(np.asarray(self.arrays.labels[idx], dtype=np.float32)),
-            "history_length": torch.from_numpy(np.asarray(self.arrays.length[idx], dtype=np.int64)),
+            "history_length": torch.from_numpy(
+                np.asarray(np.minimum(self.arrays.length[idx], limit), dtype=np.int64)
+            ),
         }
 
 

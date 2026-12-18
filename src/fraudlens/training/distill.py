@@ -49,13 +49,12 @@ from fraudlens.config import Settings
 from fraudlens.core.ensemble import EnsembleSpec, time_halves
 from fraudlens.core.evaluation import EvalResult, FloatArray
 from fraudlens.core.layout import DataLayout
-from fraudlens.core.versioning import read_version
+from fraudlens.core.versioning import file_sha256, read_version
 from fraudlens.models.student import (
     STUDENT_INPUTS,
     ProbabilityHead,
     StudentConfig,
     StudentModel,
-    last_slots,
 )
 from fraudlens.training.checkpoints import load_checkpoint
 from fraudlens.training.compare import Latency, checkpoint_paths, time_calls
@@ -70,6 +69,7 @@ from fraudlens.training.ensemble import (
 )
 from fraudlens.training.losses import LossFn
 from fraudlens.training.model_run import evaluate_scores, load_split
+from fraudlens.training.policy import fit_policy
 from fraudlens.training.provenance import run_tags
 from fraudlens.training.reporting import append_comparison_row
 from fraudlens.training.sequences import Batch, SequenceDataset, SequenceStore, make_loader
@@ -188,7 +188,7 @@ class TeacherDataset(SequenceDataset):
         self.history = history
 
     def __getitems__(self, indices: Sequence[int]) -> Batch:
-        batch = last_slots(super().__getitems__(indices), self.history)
+        batch = self.gather(indices, self.history)
         teacher = torch.from_numpy(self.teacher[np.asarray(indices, dtype=np.int64)])
         batch["teacher"] = teacher
         batch["target"] = torch.stack([batch["label"], teacher], dim=1)
@@ -338,6 +338,8 @@ def run(  # noqa: PLR0915 - one recipe, read top to bottom
     layout = DataLayout(settings.data_dir)
     store = SequenceStore.open(layout)
     spec = load_spec(layout)
+    if spec.data_version != store.metadata.data_version:
+        raise ValueError("stale teacher data version; rebuild ensemble")
     history = min(config.student.history, store.metadata.max_len)
 
     frames = {split: load_split(layout, split) for split in ("train", "val")}
@@ -419,7 +421,16 @@ def run(  # noqa: PLR0915 - one recipe, read top to bottom
     latency["teacher"] = teacher_latency(settings, spec, val, full_val, full_rows)
 
     data_version = read_version(layout.version_file)
+    onnx_late = np.concatenate([runtime.predict_tensors(to_numpy(batch)) for batch in late_loader])
+    policy = fit_policy(
+        onnx_late, late_frame["is_fraud"].to_numpy(), late_frame["amount"].to_numpy(), settings
+    )
     card = {
+        "policy": policy.to_dict(),
+        "onnx_sha256": file_sha256(onnx_path),
+        "encoder_hash": meta.encoder_hash,
+        "feature_config": meta.feature_config,
+        "split_hashes": meta.split_hashes,
         "inputs": list(STUDENT_INPUTS),
         "history": history,
         "sequence_slots": history + 1,
