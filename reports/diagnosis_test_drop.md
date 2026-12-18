@@ -82,4 +82,3 @@ trained on train. Only the gap between validation and test matters here, not the
 | raw D columns | 0.547 | 0.506 | 0.92 |
 | chosen D columns as dates (day - d) | 0.547 | 0.506 | 0.92 |
 | no c or d columns | 0.288 | 0.243 | 0.84 |
-
