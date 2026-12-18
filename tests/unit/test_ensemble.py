@@ -206,7 +206,9 @@ def test_ensemble_run_fits_on_validation_and_reports_test_once(trained_copy: Pat
     outcome = ensemble.run(settings, ensemble.EnsembleConfig(folds=3, device="cpu"))
 
     spec = outcome.spec
-    assert spec.meta.inputs == (ensemble.LGBM_INPUT, ensemble.SEQUENCE_INPUT, *ensemble.SIGNALS)
+    # ADR-0014: the two base scores only, unless signals are asked for
+    assert spec.meta.inputs == (ensemble.LGBM_INPUT, ensemble.SEQUENCE_INPUT)
+    assert ensemble.spec_signals(spec) == ()
     assert spec.base_models[ensemble.LGBM_INPUT] == "fraudlens-lgbm v1"
     assert spec.base_models[ensemble.SEQUENCE_INPUT] == "gru seeds 1"
     assert 0 <= spec.bands.review_at <= spec.bands.block_at
@@ -267,3 +269,81 @@ def test_missing_checkpoints_are_a_clear_error(trained_copy: Path) -> None:
     )
     with pytest.raises(FileNotFoundError, match="make train-gru"):
         ensemble.run(settings, use_mlflow=False)
+
+
+# --- raw signals are opt-in (ADR-0014) -----------------------------------------------------
+
+
+def test_unknown_signal_is_refused() -> None:
+    with pytest.raises(ValueError, match="unknown meta-model signal"):
+        ensemble.EnsembleConfig(signals=("not_a_signal",))
+
+
+def test_signals_can_be_asked_for_and_still_score(trained_copy: Path) -> None:
+    settings = workspace_settings(trained_copy)
+    outcome = ensemble.run(
+        settings,
+        ensemble.EnsembleConfig(folds=3, device="cpu", signals=ensemble.SIGNALS),
+        use_mlflow=False,
+    )
+    spec = outcome.spec
+    assert spec.meta.inputs == (ensemble.LGBM_INPUT, ensemble.SEQUENCE_INPUT, *ensemble.SIGNALS)
+    assert ensemble.spec_signals(spec) == ensemble.SIGNALS
+
+
+def test_rolling_check_on_validation(trained_copy: Path) -> None:
+    from fraudlens.core.layout import DataLayout  # noqa: PLC0415
+    from fraudlens.training import ensemble_check  # noqa: PLC0415
+
+    settings = workspace_settings(trained_copy)
+    with pytest.raises(FileNotFoundError, match="make ensemble"):
+        ensemble_check.val_columns(DataLayout(settings.data_dir))
+
+    ensemble.run(settings, ensemble.EnsembleConfig(folds=3, device="cpu"), use_mlflow=False)
+    frame, columns = ensemble_check.val_columns(DataLayout(settings.data_dir))
+    assert set(columns) == {ensemble.LGBM_INPUT, ensemble.SEQUENCE_INPUT, *ensemble.SIGNALS}
+    assert all(len(v) == frame.height for v in columns.values())
+
+    report = ensemble_check.run(settings, folds=2, use_mlflow=False)
+    text = report.read_text()
+    assert "Ensemble rolling check" in text
+    assert "test split is not read" in text or "No fold had both classes" in text
+
+
+def test_rolling_check_flags_an_extrapolated_signal() -> None:
+    from datetime import UTC, datetime, timedelta  # noqa: PLC0415
+
+    from fraudlens.core.splits import EVENT_TIME  # noqa: PLC0415
+    from fraudlens.training import ensemble_check  # noqa: PLC0415
+
+    rng = np.random.default_rng(0)
+    n = 4000
+    y = (rng.random(n) < 0.1).astype(np.int64)
+    lgbm = np.clip(0.1 + 0.6 * y + rng.normal(0, 0.15, n), 0.001, 0.999)
+    seq = np.clip(0.1 + 0.5 * y + rng.normal(0, 0.15, n), 0.001, 0.999)
+    count = rng.poisson(1.0, n).astype(np.float64)
+    count[-200:] = 800.0  # a burst only in the last block, like test week 2
+    start = datetime(2018, 1, 1, tzinfo=UTC)
+    frame = pl.DataFrame(
+        {
+            EVENT_TIME: [start + timedelta(minutes=10 * i) for i in range(n)],
+            "is_fraud": y,
+        }
+    )
+    columns = {
+        ensemble.LGBM_INPUT: lgbm,
+        ensemble.SEQUENCE_INPUT: seq,
+        "user_txn_count_24h": count,
+    }
+    results = ensemble_check.rolling_check(frame, columns, folds=3)
+    assert [r.fold for r in results] == [0, 1, 2]
+    assert set(results[0].pr_auc) == {
+        "lightgbm",
+        "sequence",
+        ensemble_check.TWO_SCORES,
+        ensemble_check.WITH_SIGNALS,
+    }
+    assert results[-1].max_abs_z["user_txn_count_24h"] > 100
+    assert results[0].max_abs_z["user_txn_count_24h"] < 10
+    text = ensemble_check.render(results, target_fpr=0.01)
+    assert "Mean PR-AUC gain from adding the signals" in text

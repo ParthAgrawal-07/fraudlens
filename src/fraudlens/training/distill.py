@@ -65,6 +65,7 @@ from fraudlens.training.ensemble import (
     SPEC_FILE,
     TIME,
     ensemble_dir,
+    spec_signals,
     split_columns,
 )
 from fraudlens.training.losses import LossFn
@@ -322,7 +323,7 @@ def teacher_latency(
         sequence = np.mean(
             [torch.sigmoid(m(*(batch[k] for k in keys))).numpy() for m in models], axis=0
         )
-        return spec.probability(split_columns(rows[index], lgbm, sequence))
+        return spec.probability(split_columns(rows[index], lgbm, sequence, spec_signals(spec)))
 
     return time_calls(call, indices)
 

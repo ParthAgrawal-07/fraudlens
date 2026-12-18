@@ -67,7 +67,14 @@ until `make ensemble` scores it once.
   and sets the block and review thresholds on the later half, then scores the test split
   once into [reports/final_test.md](reports/final_test.md). Registered in MLflow as
   `fraudlens-ensemble`; a second test evaluation needs `ENSEMBLE_FLAGS=--allow-test-reuse`.
-  See [ADR-0010](docs/adr/0010-stacked-ensemble-and-thresholds.md).
+  The logistic regression reads only the two model scores; raw signals are opt-in with
+  `ENSEMBLE_FLAGS="--signals NAME ..."`. See
+  [ADR-0010](docs/adr/0010-stacked-ensemble-and-thresholds.md) and
+  [ADR-0014](docs/adr/0014-meta-model-without-raw-signals.md).
+- `make ensemble-check`: after `make ensemble`, rolls forward through validation
+  (`CHECK_FOLDS` blocks, default 3) and compares LightGBM, the sequence model and the
+  meta-model with and without the raw signals, without reading the test split. Writes
+  `reports/ensemble_check.md`.
 - `make student`: distils the ensemble into one small model (a GRU over the last 16
   transactions plus an MLP on the current one), trained on the labels and the ensemble's
   calibrated scores, exported to ONNX and checked against PyTorch to 1e-4. Compares teacher
