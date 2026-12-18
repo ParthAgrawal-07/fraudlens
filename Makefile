@@ -13,7 +13,7 @@ DATA_DIR ?= $(or $(FRAUDLENS_DATA_DIR),data)
 FIXTURE_DATA_DIR ?= build/fixture-data
 export FRAUDLENS_DATA_DIR := $(DATA_DIR)
 
-.PHONY: help install fmt lint typecheck arch test test-slow check docs-check data data-fixture splits eda eval-dummy features sequences train-lr train-transformer train-gru train-lgbm compare ensemble ensemble-check student skew bundle serve image load-test shap-report mlflow-ui clean
+.PHONY: help install fmt lint typecheck arch test test-slow check docs-check data data-fixture splits eda eval-dummy features sequences train-lr train-transformer train-gru train-lgbm compare ensemble ensemble-check student skew bundle serve image load-test replay shap-report mlflow-ui clean
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-14s %s\n", $$1, $$2}'
@@ -130,6 +130,12 @@ LOAD_STEPS ?= 25 50 100 200 300 400
 LOAD_SECONDS ?= 30
 load-test: ## Step the load on a running API (LOAD_HOST) through LOAD_STEPS requests/second -> docs/perf/v1-load.md
 	$(RUN) python scripts/load_test.py --host $(LOAD_HOST) --rps $(LOAD_STEPS) --seconds $(LOAD_SECONDS) --data-dir $(DATA_DIR)
+
+REPLAY_ROWS ?=
+REPLAY_RPS ?= 50
+REPLAY_FLAGS ?=
+replay: ## Replay the test split into a running API (LOAD_HOST) at REPLAY_RPS with delayed labels; REPLAY_FLAGS="--scenario velocity_attack --start 60" injects an attack -> build/replay/run.parquet
+	$(RUN) python scripts/replay.py --host $(LOAD_HOST) --data-dir $(DATA_DIR) --rps $(REPLAY_RPS) $(if $(REPLAY_ROWS),--rows $(REPLAY_ROWS)) --bundle-dir $(or $(FRAUDLENS_BUNDLE_DIR),bundle) $(REPLAY_FLAGS)
 
 shap-report: ## docs/shap.md and docs/img/shap_*.png from the registered fraudlens-lgbm (run make train-lgbm first)
 	$(RUN) python scripts/shap_report.py --data-dir $(DATA_DIR)
