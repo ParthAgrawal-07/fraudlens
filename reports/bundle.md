@@ -17,7 +17,7 @@ Built by `make bundle` for the scoring API (FL-18). MLflow run: `23813841f042487
 The reasons come from a ridge regression on the student's logit (ADR-0013). How closely
 it follows the student:
 
-| Rows | R² of the logit | Mean absolute probability gap |
+| Rows | RÂ² of the logit | Mean absolute probability gap |
 |---|---|---|
 | Train sample (50,000 rows, fitted) | 0.643 | |
 | Validation sample (20,000 rows) | 0.683 | 0.0177 |
