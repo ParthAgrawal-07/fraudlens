@@ -1,0 +1,8 @@
+{
+  "model": "fraudlens-ensemble",
+  "run_id": "1decae5c5359470f978ef2d7c515f552",
+  "data_version": "7c985bfa01bfe99d9bea9f54d46ed5184339c9834976d93d679bbb0b6a36ede3",
+  "evaluated_at": "2026-12-17T06:06:20+00:00",
+  "pr_auc": 0.3200545688178034,
+  "recall_at_fpr": 0.2418452935694315
+}

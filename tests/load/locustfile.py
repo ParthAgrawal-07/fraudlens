@@ -3,8 +3,8 @@
 Each simulated client sends about one transaction per second (``poisson(1)``), so the
 number of clients is the target request rate. Transactions are rows of the silver
 table under ``FRAUDLENS_DATA_DIR`` (the synthetic fixture unless you point it at real
-data), each sent with a fresh transaction id and no ``event_time``, so the API stamps it
-with the time it arrives.
+data; a seeded sample of at most ``SAMPLE_ROWS`` of them), each sent with a fresh
+transaction id and no ``event_time``, so the API stamps it with the time it arrives.
 
 Two requests in flight for the same user can reach the feature store in the other order
 from the one they were stamped in, and the API then answers 409 out-of-order. A real
@@ -20,6 +20,7 @@ rest), so one client's requests never race another's.
 from __future__ import annotations
 
 import itertools
+import json
 import math
 import os
 import random
@@ -32,15 +33,33 @@ import polars as pl
 from locust import FastHttpUser, events, poisson, task
 
 DROP = {"transaction_id", "event_time", "event_seconds", "is_fraud"}
+#: The full IEEE-CIS table (590k rows, 440 columns) does not fit in memory as dictionaries.
+SAMPLE_ROWS = 10_000
 _rows: list[dict[str, Any]] = []
 _ids = itertools.count(int(time.time() * 1000) * 1000)
 _clients = itertools.count()
+
+
+def _model_columns(frame: pl.DataFrame) -> list[str]:
+    """The columns to send: what the bundle's student reads, plus the id and entity keys.
+
+    The API takes at most 256 extra fields, fewer than the real silver table has. Without a
+    bundle on this machine (testing a remote API) every column is sent.
+    """
+    path = Path(os.environ.get("FRAUDLENS_BUNDLE_DIR", "bundle")) / "student.json"
+    if not path.exists():
+        return frame.columns
+    student = json.loads(path.read_text(encoding="utf-8"))
+    read = {*student["numeric_columns"], *student["categorical_columns"], "amount"}
+    return [c for c in frame.columns if c in read or c.endswith("_key")]
 
 
 def _load_rows() -> list[dict[str, Any]]:
     data_dir = Path(os.environ.get("FRAUDLENS_DATA_DIR", "data"))
     path = data_dir / "silver" / "transactions.parquet"
     frame = pl.read_parquet(path)
+    frame = frame.sample(min(SAMPLE_ROWS, frame.height), seed=42)
+    frame = frame.select(_model_columns(frame))
     rows = []
     for row in frame.to_dicts():
         body: dict[str, Any] = {}
