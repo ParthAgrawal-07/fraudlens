@@ -1,6 +1,7 @@
 # FraudLens
 
 [![CI](https://github.com/ParthAgrawal-07/fraudlens/actions/workflows/ci.yml/badge.svg)](https://github.com/ParthAgrawal-07/fraudlens/actions/workflows/ci.yml)
+[![Nightly](https://github.com/ParthAgrawal-07/fraudlens/actions/workflows/nightly.yml/badge.svg)](https://github.com/ParthAgrawal-07/fraudlens/actions/workflows/nightly.yml)
 
 A real-time fraud scoring service: point-in-time-correct features, a tuned LightGBM baseline,
 a Temporal Transformer written from scratch, a distilled ONNX model served under 50 ms p99,
@@ -246,6 +247,19 @@ LightGBM leads on every slice; the findings, slices and caveats are in
 [docs/model_comparison.md](docs/model_comparison.md) and the model card in
 [docs/model_card.md](docs/model_card.md).
 
+## Which checks run when
+
+| When | Workflow | What runs | Why there |
+|---|---|---|---|
+| Every pull request and push to `main`, under 10 minutes | [`ci.yml`](.github/workflows/ci.yml) | `make check` (ruff, format, mypy --strict, import rules, unit, data-validation, behavioural, ONNX parity and API tests); pre-commit; Mermaid diagrams; the whole pipeline on the fixture (train, ensemble, student with parity check, skew through a Redis service, bundle), the API scoring a transaction, and the image building | Fast enough to wait for, and catches anything that breaks the code, the pipeline or the image |
+| Every night and on demand | [`nightly.yml`](.github/workflows/nightly.yml) | the 5,000-row skew test through a Testcontainers Redis; a retrain smoke run (`scripts/smoke_retrain.sh`: attack replay, drift report, retrain, A/B replay and analysis); a 60-second Locust run against the API container. Results go to the run summary and as artifacts | Each takes minutes or needs Docker; a nightly failure is caught within a day without slowing every PR |
+| A published GitHub release | [`release.yml`](.github/workflows/release.yml) | builds, smoke-tests and pushes the API image with the release's bundle, then deploys it to Render | Deploys are deliberate (ADR-0018) |
+| By hand, with the real data | `make test-slow` | behavioural tests on the registered real model | Needs the Kaggle data, which CI never downloads |
+
+No test touches the internet: `tests/conftest.py` makes any connection to a public address,
+and any Kaggle download, fail the test. `make fixture-model` runs the nightly pipeline
+locally.
+
 ## Layout (hexagonal)
 
 ```
@@ -266,6 +280,7 @@ tests/load         Locust load test for the scoring API
 scripts/replay.py  traffic replay with an optional velocity attack (make replay)
 scripts/ab_analysis.py  champion vs candidate recall per A/B arm (make ab-analysis)
 scripts/probe.py   cold start and latency of the deployed API (make probe)
+scripts/smoke_retrain.sh  nightly retrain smoke run on the fixture
 render.yaml        Render Blueprint for the hosted demo (free plan)
 monitoring/        Prometheus config, alert rules and the Grafana dashboard (make monitoring)
 tests/fixtures     small synthetic data; tests never use the real dataset

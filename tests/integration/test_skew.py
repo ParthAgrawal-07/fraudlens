@@ -70,6 +70,7 @@ def skew_data_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return layout.root
 
 
+@pytest.mark.slow  # FL-23: a Redis container per run; nightly.yml runs it
 def test_5000_historical_rows_through_real_redis(
     skew_data_dir: Path, redis_url: str, tmp_path: Path
 ) -> None:

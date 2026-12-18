@@ -1,18 +1,77 @@
 """Shared test setup.
 
-Tests never touch the real dataset or the network: MLflow telemetry is off and every
-Kaggle download entry point raises, so a test that tries to download fails loudly.
+Tests never touch the real dataset or the network: MLflow telemetry is off, every Kaggle
+download entry point raises, and (FL-23) any socket connection to a public internet address
+raises :class:`NetworkUsedInTestError`, so a test that tries to download anything fails
+loudly. Loopback, private-network and Unix-socket connections (Redis, Testcontainers, the
+Docker daemon) are allowed.
 """
 
 from __future__ import annotations
 
 import importlib
 import importlib.util
+import ipaddress
+import socket
+from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from fraudlens.config import Settings
+
+
+class NetworkUsedInTestError(AssertionError):
+    """A test tried to reach the internet (for example to download the dataset)."""
+
+
+_real_connect = socket.socket.connect
+_real_connect_ex = socket.socket.connect_ex
+_real_getaddrinfo = socket.getaddrinfo
+
+
+def _is_public(host: str) -> bool:
+    try:
+        addresses = [ipaddress.ip_address(host.split("%", 1)[0])]
+    except ValueError:
+        if host == "localhost":
+            return False
+        try:
+            infos = _real_getaddrinfo(host, None)
+        except OSError:
+            return False  # cannot resolve: the connection fails on its own
+        addresses = [ipaddress.ip_address(str(info[4][0]).split("%", 1)[0]) for info in infos]
+    return any(address.is_global for address in addresses)
+
+
+def _check(sock: socket.socket, address: Any) -> None:
+    if sock.family in (socket.AF_INET, socket.AF_INET6) and isinstance(address, tuple):
+        host = str(address[0])
+        if _is_public(host):
+            msg = (
+                f"tests must not use the internet (tried {host}:{address[1]}); "
+                "use tests/fixtures and a local Redis instead"
+            )
+            raise NetworkUsedInTestError(msg)
+
+
+def _guarded_connect(self: socket.socket, address: Any) -> None:
+    _check(self, address)
+    _real_connect(self, address)
+
+
+def _guarded_connect_ex(self: socket.socket, address: Any) -> int:
+    _check(self, address)
+    return _real_connect_ex(self, address)
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _no_internet() -> Iterator[None]:
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(socket.socket, "connect", _guarded_connect)
+        patch.setattr(socket.socket, "connect_ex", _guarded_connect_ex)
+        yield
 
 
 @pytest.fixture(autouse=True)

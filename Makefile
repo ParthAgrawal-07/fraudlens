@@ -13,7 +13,7 @@ DATA_DIR ?= $(or $(FRAUDLENS_DATA_DIR),data)
 FIXTURE_DATA_DIR ?= build/fixture-data
 export FRAUDLENS_DATA_DIR := $(DATA_DIR)
 
-.PHONY: help install fmt lint typecheck arch test test-slow check docs-check data data-fixture splits eda eval-dummy features sequences train-lr train-transformer train-gru train-lgbm compare ensemble ensemble-check student skew bundle serve image load-test replay drift retrain ab-analysis promote release-bundle probe monitoring shap-report mlflow-ui clean
+.PHONY: help install fmt lint typecheck arch test test-slow check docs-check data data-fixture splits eda eval-dummy features sequences train-lr train-transformer train-gru train-lgbm compare ensemble ensemble-check student skew bundle serve image load-test replay drift retrain ab-analysis promote fixture-model release-bundle probe monitoring shap-report mlflow-ui clean
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-14s %s\n", $$1, $$2}'
@@ -124,6 +124,20 @@ serve: ## Run the scoring API on PORT against FRAUDLENS_REDIS_URL with the bundl
 IMAGE ?= fraudlens-api:dev
 image: ## Build the API image (slim, non-root) with bundle/ baked in
 	docker build -t $(IMAGE) .
+
+FIXTURE_FLAGS = DATA_DIR=$(FIXTURE_DATA_DIR) FRAUDLENS_REPORTS_DIR=build/reports FRAUDLENS_CHECKPOINT_DIR=build/checkpoints DEVICE=cpu
+fixture-model: ## The whole training pipeline on the synthetic fixture, CPU, smallest settings (no download) -> build/bundle (nightly CI, local smoke runs)
+	$(MAKE) data-fixture
+	$(MAKE) splits $(FIXTURE_FLAGS)
+	$(MAKE) features $(FIXTURE_FLAGS)
+	$(MAKE) sequences $(FIXTURE_FLAGS)
+	$(MAKE) train-transformer SEEDS=42 EPOCHS=1 $(FIXTURE_FLAGS)
+	$(MAKE) train-gru SEEDS=42 EPOCHS=1 $(FIXTURE_FLAGS)
+	$(MAKE) train-lr $(FIXTURE_FLAGS)
+	$(MAKE) train-lgbm N_TRIALS=3 $(FIXTURE_FLAGS)
+	$(MAKE) ensemble $(FIXTURE_FLAGS)
+	$(MAKE) student STUDENT_EPOCHS=1 STUDENT_FLAGS="--latency-samples 50" $(FIXTURE_FLAGS)
+	$(MAKE) bundle BUNDLE_ROWS=5000 FRAUDLENS_BUNDLE_DIR=build/bundle $(FIXTURE_FLAGS)
 
 release-bundle: ## Pack the serving bundle for a GitHub release (FL-22) -> build/fraudlens-bundle.tar.gz
 	@test -f $(or $(FRAUDLENS_BUNDLE_DIR),bundle)/bundle.json || { echo "no bundle in $(or $(FRAUDLENS_BUNDLE_DIR),bundle)/: run make bundle first"; exit 2; }
