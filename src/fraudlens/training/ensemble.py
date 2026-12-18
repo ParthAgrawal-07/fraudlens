@@ -5,7 +5,10 @@
    scored higher than the Temporal Transformer on IEEE-CIS; the Transformer is the other
    choice).
 2. Cut validation in time (:func:`fraudlens.core.ensemble.time_halves`). The earlier half
-   fits a logistic-regression meta-model on the two base logits and a few raw signals.
+   fits a logistic-regression meta-model on the two base logits. Raw signals (``--signals``)
+   can be added, but none are by default: they enter as standardised values with no upper
+   limit, and one user's burst of transactions in the test split pushed them hundreds of
+   standard deviations out of range (ADR-0014).
 3. The later half compares Platt and isotonic calibration by time-blocked cross-validated
    Brier score, keeps the better one, and sweeps thresholds for the largest expected
    savings under the ADR-0004 cost matrix. Decision bands: block at that threshold, review
@@ -17,7 +20,7 @@
    the teacher scores for FL-16 to ``gold/ensemble/teacher_<split>.parquet``.
 
 Usage: ``python -m fraudlens.training.ensemble [--sequence-model gru|transformer]
-[--lgbm-version latest] [--folds 5] [--allow-test-reuse] [--no-mlflow]``
+[--lgbm-version latest] [--folds 5] [--signals NAME ...] [--allow-test-reuse] [--no-mlflow]``
 """
 
 from __future__ import annotations
@@ -76,7 +79,8 @@ TEST_GUARD = "test_evaluation.json"
 REPORT_FILE = "final_test.md"
 LGBM_INPUT = "lgbm_score"
 SEQUENCE_INPUT = "sequence_score"
-#: Raw signals the meta-model may read besides the two base scores (kept when present).
+#: Raw signals the meta-model can read besides the two base scores, when asked to with
+#: ``--signals``. None are used by default (ADR-0014).
 SIGNALS: tuple[str, ...] = (
     "log_amount",
     "user_txn_count_24h",
@@ -95,6 +99,13 @@ class EnsembleConfig:
     meta_c: float = 1.0
     allow_test_reuse: bool = False
     device: str = "auto"
+    signals: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        unknown = [s for s in self.signals if s not in SIGNALS]
+        if unknown:
+            msg = f"unknown meta-model signals {unknown}; choose from {list(SIGNALS)}"
+            raise ValueError(msg)
 
 
 @dataclass(frozen=True)
@@ -139,17 +150,32 @@ def sequence_scores(
 
 
 def split_columns(
-    frame: pl.DataFrame, lgbm: LightgbmModel, sequence: FloatArray
+    frame: pl.DataFrame,
+    lgbm: LightgbmModel,
+    sequence: FloatArray,
+    signals: Sequence[str] = (),
 ) -> dict[str, FloatArray]:
-    """Meta-model inputs for one split: the two base scores and the signals present."""
+    """Meta-model inputs for one split: the two base scores and ``signals`` (when present)."""
     columns: dict[str, FloatArray] = {
         LGBM_INPUT: lgbm.predict_frame(frame),
         SEQUENCE_INPUT: np.asarray(sequence, dtype=np.float64),
     }
-    for name in SIGNALS:
-        if name in frame.columns:
-            columns[name] = frame[name].cast(pl.Float64).fill_nan(None).to_numpy()
+    columns.update(signal_columns(frame, signals))
     return columns
+
+
+def signal_columns(frame: pl.DataFrame, signals: Sequence[str]) -> dict[str, FloatArray]:
+    """The raw signals among ``signals`` that ``frame`` has, as float arrays (NaN if missing)."""
+    return {
+        name: frame[name].cast(pl.Float64).fill_nan(None).to_numpy()
+        for name in signals
+        if name in frame.columns
+    }
+
+
+def spec_signals(spec: EnsembleSpec) -> tuple[str, ...]:
+    """The raw signals a fitted spec reads, so older specs with signals still score."""
+    return tuple(name for name in spec.meta.inputs if name not in spec.meta.logit_inputs)
 
 
 def _check_aligned(frame: pl.DataFrame, store: SequenceStore, split: str) -> None:
@@ -232,7 +258,7 @@ def run(
         )
         sources[SEQUENCE_INPUT] = source
         frames[split] = frame
-        columns[split] = split_columns(frame, lgbm, scores)
+        columns[split] = split_columns(frame, lgbm, scores, config.signals)
 
     val = frames["val"]
     y_val = val["is_fraud"].to_numpy().astype(np.int64)
@@ -530,6 +556,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--lgbm-version", default="latest")
     parser.add_argument("--folds", type=int, default=5)
     parser.add_argument("--meta-c", type=float, default=1.0)
+    parser.add_argument(
+        "--signals",
+        nargs="*",
+        choices=SIGNALS,
+        default=[],
+        help="raw signals the meta-model reads besides the two scores (none by default)",
+    )
     parser.add_argument("--allow-test-reuse", action="store_true")
     parser.add_argument("--device", default="auto", help="auto, cpu or cuda for scoring")
     parser.add_argument("--no-mlflow", action="store_true")
@@ -541,6 +574,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         meta_c=args.meta_c,
         allow_test_reuse=args.allow_test_reuse,
         device=args.device,
+        signals=tuple(args.signals),
     )
     settings = Settings()
     outcome = run(settings, config, use_mlflow=not args.no_mlflow)

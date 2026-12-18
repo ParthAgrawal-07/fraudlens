@@ -13,7 +13,7 @@ DATA_DIR ?= $(or $(FRAUDLENS_DATA_DIR),data)
 FIXTURE_DATA_DIR ?= build/fixture-data
 export FRAUDLENS_DATA_DIR := $(DATA_DIR)
 
-.PHONY: help install fmt lint typecheck arch test test-slow check docs-check data data-fixture splits eda eval-dummy features sequences train-lr train-transformer train-gru train-lgbm compare ensemble student skew bundle serve image load-test shap-report mlflow-ui clean
+.PHONY: help install fmt lint typecheck arch test test-slow check docs-check data data-fixture splits eda eval-dummy features sequences train-lr train-transformer train-gru train-lgbm compare ensemble ensemble-check student skew bundle serve image load-test shap-report mlflow-ui clean
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-14s %s\n", $$1, $$2}'
@@ -97,6 +97,10 @@ SEQUENCE_MODEL ?= gru
 ENSEMBLE_FLAGS ?=
 ensemble: ## Stack LightGBM + SEQUENCE_MODEL on val, calibrate, pick thresholds, report test ONCE -> reports/final_test.md
 	$(RUN) python -m fraudlens.training.ensemble --sequence-model $(SEQUENCE_MODEL) --device $(DEVICE) $(ENSEMBLE_FLAGS)
+
+CHECK_FOLDS ?= 3
+ensemble-check: ## Meta-model with and without raw signals, rolling forward through validation only (run make ensemble first) -> reports/ensemble_check.md
+	$(RUN) python -m fraudlens.training.ensemble_check --folds $(CHECK_FOLDS)
 
 STUDENT_EPOCHS ?= 10
 STUDENT_FLAGS ?=

@@ -1,6 +1,6 @@
 # ADR-0010: Stacked ensemble, calibration and the decision thresholds
 
-- Status: accepted
+- Status: accepted; point 2 amended by [ADR-0014](0014-meta-model-without-raw-signals.md)
 - Date: 2026-12-16
 - Story: FL-15
 
