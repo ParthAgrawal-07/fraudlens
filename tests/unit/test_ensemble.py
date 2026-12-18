@@ -238,7 +238,9 @@ def test_ensemble_run_fits_on_validation_and_reports_test_once(trained_copy: Pat
     assert "fraudlens-ensemble (test)" in (settings.reports_dir / "model_comparison.md").read_text(
         encoding="utf-8"
     )
-    guard = json.loads((settings.reports_dir / ensemble.TEST_GUARD).read_text(encoding="utf-8"))
+    guard_text = (settings.reports_dir / ensemble.TEST_GUARD).read_text(encoding="utf-8")
+    assert guard_text.endswith("}\n")  # committed reports end with a newline
+    guard = json.loads(guard_text)
     assert guard["run_id"] == outcome.run_id
 
     # the test split is not evaluated a second time by accident

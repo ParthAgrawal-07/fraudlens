@@ -373,7 +373,8 @@ def _write_guard(settings: Settings, *, run_id: str, data_version: str, result: 
                 "recall_at_fpr": result.recall_at_fpr,
             },
             indent=2,
-        ),
+        )
+        + "\n",  # the end-of-file-fixer hook wants a final newline in committed reports
         encoding="utf-8",
     )
 
