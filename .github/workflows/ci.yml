@@ -1,5 +1,10 @@
 name: CI
 
+# FL-23: the checks every pull request must pass, kept under 10 minutes (each job has a
+# 10-minute limit; they run in parallel). Tests run offline: tests/conftest.py fails any
+# test that opens a connection to the internet or calls a Kaggle download. Slow checks
+# (real-Redis skew test, retrain smoke run, load test) run in nightly.yml.
+
 on:
   pull_request:
   push:
@@ -22,7 +27,7 @@ jobs:
   check:
     name: make check (ruff, mypy --strict, import rules, pytest)
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
       - uses: astral-sh/setup-uv@v7
@@ -33,6 +38,11 @@ jobs:
         run: uv sync --frozen
       - name: make check
         run: make check
+      - name: no test wrote real data
+        run: |
+          if [ -d data ] && [ -n "$(find data -type f -not -name '.gitkeep' -print -quit)" ]; then
+            echo "::error::tests wrote files under data/; tests must use tests/fixtures"; find data -type f | head; exit 1
+          fi
       - name: pre-commit hooks on every file
         run: uv run pre-commit run --all-files --show-diff-on-failure
 
@@ -53,7 +63,7 @@ jobs:
   pipeline:
     name: pipeline smoke (synthetic data, no download)
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
     services:
       redis:
         image: redis:7-alpine

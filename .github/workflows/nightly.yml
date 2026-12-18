@@ -1,0 +1,161 @@
+name: Nightly
+
+# FL-23: the slow checks that would push pull-request CI past 10 minutes. Runs every night
+# and on demand (Actions tab -> Nightly -> Run workflow). Each job writes its results to
+# the run's summary page and uploads them as an artifact. Nothing here downloads the real
+# dataset: everything runs on the synthetic fixture.
+
+on:
+  schedule:
+    - cron: "30 20 * * *" # 02:00 in India
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly
+  cancel-in-progress: true
+
+env:
+  MLFLOW_DISABLE_TELEMETRY: "true"
+  DO_NOT_TRACK: "true"
+  MLFLOW_DISABLE_AGENT_HINT: "1"
+
+jobs:
+  skew:
+    name: training-serving skew through a real Redis (Testcontainers)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.12"
+          enable-cache: true
+      - name: Install from the lock file
+        run: uv sync --frozen
+      - name: Slow integration tests (a skip counts as a failure here)
+        env:
+          FRAUDLENS_REQUIRE_REAL_REDIS: "1"
+        run: |
+          mkdir -p build/nightly
+          uv run pytest tests/integration -m slow -rA --junitxml=build/nightly/skew-junit.xml
+      - name: Summary
+        if: always()
+        run: |
+          uv run python - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+          path = Path("build/nightly/skew-junit.xml")
+          print("### Skew test through a real Redis\n")
+          if not path.exists():
+              print("No test results: the job failed before the tests ran.")
+          else:
+              suite = ET.parse(path).getroot().find("testsuite")
+              total, failed = int(suite.get("tests")), int(suite.get("failures")) + int(suite.get("errors"))
+              print(f"{total - failed - int(suite.get('skipped'))} passed, {failed} failed, "
+                    f"{suite.get('skipped')} skipped in {float(suite.get('time')):.0f} s")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nightly-skew
+          path: build/nightly/
+          if-no-files-found: ignore
+
+  retrain-smoke:
+    name: retrain smoke run (fixture model, replayed attack, drift, retrain, A/B)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 3s --health-retries 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.12"
+          enable-cache: true
+      - name: Install from the lock file
+        run: uv sync --frozen
+      - name: make fixture-model (whole pipeline on the fixture, CPU)
+        run: make fixture-model
+      - name: Champion replay with an attack, drift, retrain, A/B replay, analysis
+        env:
+          FRAUDLENS_REDIS_URL: redis://localhost:6379/0
+        run: scripts/smoke_retrain.sh
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### Retrain smoke run (synthetic fixture: checks the wiring, not model quality)"
+            echo ""
+            for f in build/reports/retrain.md build/nightly/ab/ab_test.md; do
+              if [ -f "$f" ]; then cat "$f"; echo ""; else echo "Missing: $f"; echo ""; fi
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nightly-retrain-smoke
+          path: |
+            build/nightly/
+            build/reports/
+          if-no-files-found: ignore
+
+  load:
+    name: 60-second Locust run against the API container
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 3s --health-retries 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.12"
+          enable-cache: true
+      - name: Install from the lock file
+        run: uv sync --frozen
+      - name: make fixture-model (whole pipeline on the fixture, CPU)
+        run: make fixture-model
+      - name: Build and start the API image
+        run: |
+          docker build --build-arg BUNDLE=build/bundle -t fraudlens-api:nightly .
+          docker run -d --name api --network host -e PORT=8000 \
+            -e FRAUDLENS_REDIS_URL=redis://localhost:6379/0 fraudlens-api:nightly
+          for _ in $(seq 60); do curl -fsS localhost:8000/ready > /dev/null && break; sleep 1; done
+          curl -fsS localhost:8000/ready
+      - name: Locust for 60 seconds at 50 requests/second
+        run: |
+          mkdir -p build/nightly
+          uv run python scripts/load_test.py --host http://127.0.0.1:8000 --rps 50 --seconds 60 \
+            --data-dir build/fixture-data --output build/nightly/load.md \
+            --notes "nightly: API container and Locust on one GitHub-hosted runner, fixture model"
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### Load test (60 s against the API container)"
+            echo ""
+            if [ -f build/nightly/load.md ]; then cat build/nightly/load.md; else echo "No load report."; fi
+            echo ""
+            echo "Container memory after the run: $(docker stats --no-stream --format '{{.MemUsage}}' api 2>/dev/null || echo unknown)"
+          } >> "$GITHUB_STEP_SUMMARY"
+          docker logs api > build/nightly/api.log 2>&1 || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nightly-load
+          path: build/nightly/
+          if-no-files-found: ignore
