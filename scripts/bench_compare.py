@@ -270,6 +270,15 @@ def render(results: Sequence[ModeResult], args: argparse.Namespace, bundle: Serv
         f"Written by `make bench-compare` on {when:%Y-%m-%d %H:%M} UTC for `{bundle.label}` "
         f"(data version `{bundle.data_version[:12]}`, data in `{args.data_dir}`).",
         "",
+        *(
+            [
+                "> Synthetic fixture data: these numbers check the harness, not the model. "
+                "Run it on the real data for results.",
+                "",
+            ]
+            if "fixture" in str(args.data_dir)
+            else []
+        ),
         *table(results, args.p99_budget_ms),
         "",
         f"- Load: Locust steps of {', '.join(map(str, sorted(args.rps)))} target req/s, "
