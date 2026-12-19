@@ -13,11 +13,11 @@ drift-to-retrain loop with shadow mode and A/B tests. It trains on the
 [IEEE-CIS](https://www.kaggle.com/competitions/ieee-fraud-detection) card-not-present
 e-commerce data, the largest public labelled payment-fraud dataset.
 
-**Live demo:** <!-- DEMO_URL --> *not deployed yet; the [Render steps](#live-demo-on-render) are ready.*
-Once it is up, score a payment of the demo customer who usually spends small amounts:
+**Live demo:** <!-- DEMO_URL --> [fraudlens-api-qbh2.onrender.com](https://fraudlens-api-qbh2.onrender.com) (Render free plan, v1.0.0; the first request after 15 idle minutes is slow while it wakes).
+Score a payment of the demo customer who usually spends small amounts:
 
 ```bash
-curl -s https://fraudlens-api.onrender.com/v1/score -H 'content-type: application/json' \
+curl -s https://fraudlens-api-qbh2.onrender.com/v1/score -H 'content-type: application/json' \
   -d '{"transaction_id": 9000001, "amount": 2400, "user_key": "demo-regular", "product_cd": "W"}'
 # {"fraud_probability": ..., "decision": "approve|review|block", "reasons": [...], "model_version": ...}
 ```
@@ -363,13 +363,13 @@ make bench-compare BENCH_V2=onnx_opt BENCH_SECONDS=30
 
 ## Live demo on Render
 
-Public URL: **not deployed yet**. After the first deploy, put the address here (for
-example `https://fraudlens-api.onrender.com`). The page at `/` has a form that scores a
-transaction for one of three demo customers, plus curl examples. The free instance
-sleeps after 15 minutes idle, so the first request after a pause is slow.
+Public URL: **https://fraudlens-api-qbh2.onrender.com** (v1.0.0, deployed 2026-12-19).
+The page at `/` has a form that scores a transaction for one of three demo customers,
+plus curl examples. The free instance sleeps after 15 minutes idle, so the first request
+after a pause is slow.
 
 ```bash
-curl -s -X POST https://fraudlens-api.onrender.com/v1/score \
+curl -s -X POST https://fraudlens-api-qbh2.onrender.com/v1/score \
   -H 'content-type: application/json' \
   -d '{"transaction_id": 123456789, "amount": 49.99, "user_key": "demo-burst"}'
 ```
@@ -387,7 +387,7 @@ make bundle && make release-bundle               # -> build/fraudlens-bundle.tar
 gh release create v0.5.0 build/fraudlens-bundle.tar.gz --title v0.5.0 --notes "..."
 # .github/workflows/release.yml builds and smoke-tests the image, pushes
 # ghcr.io/<owner>/fraudlens-api:v0.5.0 and :latest, and calls the Render deploy hook
-make probe PROBE_URL=https://fraudlens-api.onrender.com   # cold start, p50/p99 -> reports/render_probe.md
+make probe PROBE_URL=https://fraudlens-api-qbh2.onrender.com   # cold start, p50/p99 -> reports/render_probe.md
 ```
 
 First-time setup, once: make the `fraudlens-api` package on GHCR public, create the
