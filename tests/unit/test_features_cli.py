@@ -97,3 +97,29 @@ def test_models_train_on_the_features_once_they_exist(settings: Settings) -> Non
     assert set(feature_names()) <= set(inputs.numeric)
     outcome = baseline_lr.run(settings, use_mlflow=False)
     assert set(feature_names()) <= set(outcome.model.feature_names)
+
+
+def test_feature_tables_from_a_lazy_pruned_scan_match_the_full_table(settings: Settings) -> None:
+    """FL-27: the lazy, column-pruned build gives exactly the features of the eager one."""
+    layout = DataLayout(settings.data_dir)
+    silver = pl.read_parquet(layout.silver_transactions)
+    expected = compute_features(silver, FEATURE_SPECS, FeatureConfig())
+    lazy = features.build_feature_tables(layout, FeatureConfig())  # scans silver lazily
+    for split, table in lazy.items():
+        ids = pl.read_parquet(layout.gold_split(split)).select("transaction_id")
+        want = ids.join(expected, on="transaction_id", how="left", maintain_order="left")
+        assert table.select(want.columns).equals(want), split
+
+
+def test_rerunning_features_writes_byte_identical_files(settings: Settings) -> None:
+    """FL-27: the output is reproducible, so a speed-up can be proven by file hashes."""
+    from fraudlens.core.versioning import file_sha256  # noqa: PLC0415
+
+    layout = DataLayout(settings.data_dir)
+    features.run(settings, FeatureConfig(), use_mlflow=False)
+    first = {s: file_sha256(features.features_path(layout, s)) for s in ("train", "val", "test")}
+    for cached in layout.gold_dir.glob("timeline_features.*"):
+        cached.unlink()
+    features.run(settings, FeatureConfig(), use_mlflow=False)
+    second = {s: file_sha256(features.features_path(layout, s)) for s in ("train", "val", "test")}
+    assert first == second

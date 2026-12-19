@@ -13,7 +13,7 @@ DATA_DIR ?= $(or $(FRAUDLENS_DATA_DIR),data)
 FIXTURE_DATA_DIR ?= build/fixture-data
 export FRAUDLENS_DATA_DIR := $(DATA_DIR)
 
-.PHONY: help install fmt lint typecheck arch test test-slow check docs-check data data-fixture splits eda eval-dummy features sequences train-lr train-transformer train-gru train-lgbm compare ensemble ensemble-check student skew bundle serve image load-test replay drift retrain ab-analysis promote fixture-model release-bundle probe monitoring shap-report mlflow-ui clean bench-compare bench-models profile optimize-onnx
+.PHONY: help install fmt lint typecheck arch test test-slow check docs-check data data-fixture splits eda eval-dummy features sequences train-lr train-transformer train-gru train-lgbm compare ensemble ensemble-check student skew bundle serve image load-test replay drift retrain ab-analysis promote fixture-model release-bundle probe monitoring shap-report mlflow-ui clean bench-compare bench-models profile optimize-onnx bench-features bench-epoch
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-14s %s\n", $$1, $$2}'
@@ -68,6 +68,10 @@ eval-dummy: ## Random-score model through the evaluation harness (the floor to b
 features: ## Point-in-time features over silver -> DATA_DIR/gold/features_{train,val,test}.parquet
 	$(RUN) python -m fraudlens.training.features
 
+FEATURES_REPEATS ?= 3
+bench-features: ## Wall time, peak memory and output hashes of make features, cache removed each run (FL-27) -> reports/features_speed.json
+	$(RUN) python scripts/bench_features.py --data-dir $(DATA_DIR) --repeats $(FEATURES_REPEATS)
+
 MAX_LEN ?= 32
 sequences: ## User histories (MAX_LEN earlier transactions, default 32) -> DATA_DIR/gold/sequences/ for the GRU and Transformer
 	$(RUN) python -m fraudlens.training.sequences --max-len $(MAX_LEN)
@@ -87,6 +91,9 @@ train-transformer: ## Temporal Transformer on DATA_DIR/gold/sequences (run make 
 
 train-gru: ## GRU baseline on the same sequences, one run per seed in SEEDS
 	$(RUN) python -m fraudlens.training.train_sequence --model gru --seeds $(SEEDS) --epochs $(EPOCHS) --device $(DEVICE)
+
+bench-epoch: ## Seconds per epoch of SEQUENCE_MODEL with FP32, AMP and loader workers (FL-27; AMP needs DEVICE=cuda) -> reports/epoch_speed.json
+	$(RUN) python scripts/bench_epoch.py --model $(or $(SEQUENCE_MODEL),gru) --device $(DEVICE)
 
 COMPARE_OUTPUT ?= docs/model_comparison.md
 DATA_LABEL ?= IEEE-CIS

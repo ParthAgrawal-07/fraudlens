@@ -10,6 +10,7 @@ from typing import Any
 import polars as pl
 
 from fraudlens.core.features import FEATURE_SPECS, FeatureConfig, compute_features
+from fraudlens.core.features.offline import required_columns
 from fraudlens.core.layout import DataLayout
 from fraudlens.core.versioning import file_sha256, read_version
 
@@ -54,8 +55,13 @@ def validate_features(layout: DataLayout, name: str) -> dict[str, Any]:
 
 
 def cached_features(
-    layout: DataLayout, silver: pl.DataFrame, config: FeatureConfig
+    layout: DataLayout, silver: pl.DataFrame | pl.LazyFrame, config: FeatureConfig
 ) -> pl.DataFrame:
+    """The FL-7 features of every silver row, from the cache when it matches.
+
+    ``silver`` may be a lazy scan (FL-27): then only the columns the features read are
+    loaded, and nothing at all when the cache is used.
+    """
     # Keep gap rows too. Both tabular and sequence builders need their history.
     path = layout.gold_dir / "timeline_features.parquet"
     info = path.with_suffix(".json")
@@ -69,6 +75,8 @@ def cached_features(
         meta = json.loads(info.read_text(encoding="utf-8"))
         if meta["source"] == source and meta["digest"] == file_sha256(path):
             return pl.read_parquet(path)
+    if isinstance(silver, pl.LazyFrame):
+        silver = silver.select(required_columns(FEATURE_SPECS)).collect()
     result = compute_features(silver, FEATURE_SPECS, config)
     result.write_parquet(path)
     info.write_text(json.dumps({"source": source, "digest": file_sha256(path)}), encoding="utf-8")

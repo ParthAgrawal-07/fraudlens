@@ -61,38 +61,46 @@ def compute_features(
     if base[KEY].is_duplicated().any():
         msg = f"{KEY} must be unique"
         raise ValueError(msg)
-    columns = [_compute(spec, base, config).alias(spec.name) for spec in specs]
-    return base.select(KEY, *columns)
+    # FL-27: every feature is one lazy query over the same sorted base; collect_all runs
+    # them on Polars' thread pool at once instead of one after another. Each query is the
+    # one the eager version ran, so the values are identical.
+    lazy = base.lazy()
+    queries = [
+        _compute(spec, lazy, config).select(pl.first().cast(pl.Float64).alias(spec.name))
+        for spec in specs
+    ]
+    columns = [frame.to_series() for frame in pl.collect_all(queries)]
+    return base.select(KEY).with_columns(columns)
 
 
-def _compute(spec: FeatureSpec, base: pl.DataFrame, config: FeatureConfig) -> pl.Series:
+def _compute(spec: FeatureSpec, base: pl.LazyFrame, config: FeatureConfig) -> pl.LazyFrame:
+    """A one-column query with the values of ``spec`` for the rows of ``base``, in order."""
     match spec.aggregation:
         case Aggregation.COUNT | Aggregation.SUM:
-            values = _windowed(spec, base)
+            return _windowed(spec, base)
         case Aggregation.ZSCORE | Aggregation.SECONDS_SINCE_LAST:
-            values = _history(spec, base)
+            return _history(spec, base)
         case Aggregation.TARGET_RATE:
-            values = _target_rate(spec, base, config)
+            return _target_rate(spec, base, config)
         case Aggregation.IS_NEW:
-            values = _is_new(spec, base)
-    return values.cast(pl.Float64)
+            return _is_new(spec, base)
 
 
 def _null_entity(spec: FeatureSpec, values: pl.Expr) -> pl.Expr:
     return pl.when(pl.col(spec.entity).is_null()).then(None).otherwise(values)
 
 
-def _windowed(spec: FeatureSpec, base: pl.DataFrame) -> pl.Series:
+def _windowed(spec: FeatureSpec, base: pl.LazyFrame) -> pl.LazyFrame:
     assert spec.window is not None  # noqa: S101 - guaranteed by FeatureSpec validation
     if spec.aggregation is Aggregation.COUNT:
         value = pl.col(KEY).is_not_null().cast(pl.Int64)
     else:
         value = pl.col(spec.source or "").cast(pl.Float64).fill_null(0.0)
     rolled = value.rolling_sum_by(EVENT_TIME, spec.window, closed="left").over(spec.entity)
-    return base.select(_null_entity(spec, rolled)).to_series()
+    return base.select(_null_entity(spec, rolled))
 
 
-def _history(spec: FeatureSpec, base: pl.DataFrame) -> pl.Series:
+def _history(spec: FeatureSpec, base: pl.LazyFrame) -> pl.LazyFrame:
     """Statistics over all of the entity's earlier instants (``(entity, time)`` groups)."""
     entity = spec.entity
     source = pl.col(spec.source).cast(pl.Float64) if spec.source else pl.lit(0.0)
@@ -115,7 +123,7 @@ def _history(spec: FeatureSpec, base: pl.DataFrame) -> pl.Series:
     joined = base.join(instants, on=[entity, EVENT_TIME], how="left", maintain_order="left")
     if spec.aggregation is Aggregation.SECONDS_SINCE_LAST:
         seconds = (pl.col(EVENT_TIME) - pl.col("_prev")).dt.total_microseconds() / 1e6
-        return joined.select(_null_entity(spec, seconds)).to_series()
+        return joined.select(_null_entity(spec, seconds))
     n = pl.col("_cn")
     mean = pl.col("_cs") / n
     variance = (pl.col("_css") - pl.col("_cs") ** 2 / n) / (n - 1)
@@ -125,10 +133,10 @@ def _history(spec: FeatureSpec, base: pl.DataFrame) -> pl.Series:
         .then(None)
         .otherwise((source - mean) / variance.sqrt())
     )
-    return joined.select(_null_entity(spec, zscore)).to_series()
+    return joined.select(_null_entity(spec, zscore))
 
 
-def _known_labels(base: pl.DataFrame, by: str | None, delay: timedelta) -> pl.DataFrame:
+def _known_labels(base: pl.LazyFrame, by: str | None, delay: timedelta) -> pl.LazyFrame:
     """Cumulative label counts per (entity) at each time a new batch of labels arrives."""
     keys = [by] if by else []
     labelled = base.filter(pl.col(by).is_not_null()) if by else base
@@ -144,7 +152,7 @@ def _known_labels(base: pl.DataFrame, by: str | None, delay: timedelta) -> pl.Da
     return batches.with_columns(*cumulative).sort(_AVAILABLE_AT)
 
 
-def _as_of(base: pl.DataFrame, labels: pl.DataFrame, by: str | None) -> pl.DataFrame:
+def _as_of(base: pl.LazyFrame, labels: pl.LazyFrame, by: str | None) -> pl.LazyFrame:
     """For each row, the label counts known strictly before its event time."""
     return base.join_asof(
         labels,
@@ -157,7 +165,7 @@ def _as_of(base: pl.DataFrame, labels: pl.DataFrame, by: str | None) -> pl.DataF
     )
 
 
-def _target_rate(spec: FeatureSpec, base: pl.DataFrame, config: FeatureConfig) -> pl.Series:
+def _target_rate(spec: FeatureSpec, base: pl.LazyFrame, config: FeatureConfig) -> pl.LazyFrame:
     """``(frauds + m * prior) / (labels + m)`` with labels known before the transaction.
 
     The prior is the overall fraud rate among all labels known at that time, so it is
@@ -170,11 +178,11 @@ def _target_rate(spec: FeatureSpec, base: pl.DataFrame, config: FeatureConfig) -
     entity = _as_of(rows, _known_labels(base, spec.entity, config.label_delay), spec.entity)
     m = config.prior_strength
     rate = (pl.col("_f").fill_null(0.0) + m * pl.col("_prior")) / (pl.col("_n").fill_null(0.0) + m)
-    return entity.sort("_row").select(_null_entity(spec, rate)).to_series()
+    return entity.sort("_row").select(_null_entity(spec, rate))
 
 
-def _is_new(spec: FeatureSpec, base: pl.DataFrame) -> pl.Series:
+def _is_new(spec: FeatureSpec, base: pl.LazyFrame) -> pl.LazyFrame:
     source = pl.col(spec.source or "")
     first_seen = pl.col(EVENT_TIME).min().over([spec.entity, spec.source or ""])
     flag = pl.when(source.is_null()).then(None).otherwise(pl.col(EVENT_TIME) == first_seen)
-    return base.select(_null_entity(spec, flag)).to_series()
+    return base.select(_null_entity(spec, flag))
