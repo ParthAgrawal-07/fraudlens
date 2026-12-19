@@ -12,7 +12,7 @@ from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 #: FL-24: serving optimizations ``FRAUDLENS_OPTIMIZATIONS`` can switch on, by name. Each
 #: story of Sprint 6 adds the names it implements; an empty set is v1 behaviour exactly.
-OPTIMIZATIONS: frozenset[str] = frozenset()
+OPTIMIZATIONS: frozenset[str] = frozenset({"onnx_opt", "int8"})
 
 
 class Settings(BaseSettings):
@@ -55,6 +55,8 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     # FL-24: v2 serving optimizations, comma separated (e.g. "onnx_opt,int8"). Empty is v1.
     optimizations: Annotated[frozenset[str], NoDecode] = frozenset()
+    # FL-25: ONNX Runtime intra-op threads with onnx_opt (1 suits a one-CPU Render instance).
+    onnx_threads: int = Field(default=1, ge=1)
 
     @field_validator("optimizations", mode="before")
     @classmethod

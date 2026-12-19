@@ -162,7 +162,17 @@ late validation offline with the model each mode serves and writes one table to
 p99 within 50 ms, model size, PR-AUC and recall at 1% FPR. `make profile` records a
 py-spy flamegraph of `/v1/score` under load (`docs/perf/v1.svg`) and its top hotspots.
 
+| Name | What it changes | Story |
+|---|---|---|
+| `onnx_opt` | the offline-optimized graph and tuned ONNX Runtime session (`FRAUDLENS_ONNX_THREADS`) | FL-25, [ADR-0020](docs/adr/0020-onnx-optimization-and-int8.md) |
+| `int8` | the dynamically quantized INT8 copy, only if it kept PR-AUC within one point | FL-25 |
+
+`make optimize-onnx` writes both copies to `bundle/optimized/` with their verdict
+(`reports/quantization.md`); run it after every `make bundle` or `make promote`. The API
+refuses to start with a named optimization it cannot honour.
+
 ```bash
+make optimize-onnx                                 # after make bundle
 make bench-compare                                 # v1 and v2 with every optimization
 make bench-compare BENCH_MODES=v1                  # the baseline alone
 make bench-compare BENCH_V2=onnx_opt BENCH_SECONDS=30

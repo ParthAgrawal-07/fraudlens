@@ -13,7 +13,7 @@ DATA_DIR ?= $(or $(FRAUDLENS_DATA_DIR),data)
 FIXTURE_DATA_DIR ?= build/fixture-data
 export FRAUDLENS_DATA_DIR := $(DATA_DIR)
 
-.PHONY: help install fmt lint typecheck arch test test-slow check docs-check data data-fixture splits eda eval-dummy features sequences train-lr train-transformer train-gru train-lgbm compare ensemble ensemble-check student skew bundle serve image load-test replay drift retrain ab-analysis promote fixture-model release-bundle probe monitoring shap-report mlflow-ui clean bench-compare bench-models profile
+.PHONY: help install fmt lint typecheck arch test test-slow check docs-check data data-fixture splits eda eval-dummy features sequences train-lr train-transformer train-gru train-lgbm compare ensemble ensemble-check student skew bundle serve image load-test replay drift retrain ab-analysis promote fixture-model release-bundle probe monitoring shap-report mlflow-ui clean bench-compare bench-models profile optimize-onnx
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-14s %s\n", $$1, $$2}'
@@ -116,6 +116,9 @@ BUNDLE_FLAGS ?=
 bundle: ## Serving bundle for the API (run make student first): student ONNX, scaler, vocabularies, explanation surrogate -> bundle/
 	$(RUN) python -m fraudlens.training.bundle --rows $(BUNDLE_ROWS) $(BUNDLE_FLAGS)
 
+optimize-onnx: ## Offline-optimized graph and INT8 copy of the bundle's student, INT8 kept only if PR-AUC drops < 1 point (FL-25) -> bundle/optimized/, reports/quantization.md
+	$(RUN) python -m fraudlens.training.onnx_opt
+
 PORT ?= 8000
 WORKERS ?= 1
 serve: ## Run the scoring API on PORT against FRAUDLENS_REDIS_URL with the bundle in bundle/ (run make bundle first)
@@ -142,6 +145,7 @@ fixture-model: ## The whole training pipeline on the synthetic fixture, CPU, sma
 	$(MAKE) ensemble $(FIXTURE_FLAGS)
 	$(MAKE) student STUDENT_EPOCHS=1 STUDENT_FLAGS="--latency-samples 50" $(FIXTURE_FLAGS)
 	$(MAKE) bundle BUNDLE_ROWS=5000 FRAUDLENS_BUNDLE_DIR=build/bundle $(FIXTURE_FLAGS)
+	$(MAKE) optimize-onnx FRAUDLENS_BUNDLE_DIR=build/bundle $(FIXTURE_FLAGS)
 
 release-bundle: ## Pack the serving bundle for a GitHub release (FL-22) -> build/fraudlens-bundle.tar.gz
 	@test -f $(or $(FRAUDLENS_BUNDLE_DIR),bundle)/bundle.json || { echo "no bundle in $(or $(FRAUDLENS_BUNDLE_DIR),bundle)/: run make bundle first"; exit 2; }
