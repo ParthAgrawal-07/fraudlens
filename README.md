@@ -3,11 +3,191 @@
 [![CI](https://github.com/ParthAgrawal-07/fraudlens/actions/workflows/ci.yml/badge.svg)](https://github.com/ParthAgrawal-07/fraudlens/actions/workflows/ci.yml)
 [![Nightly](https://github.com/ParthAgrawal-07/fraudlens/actions/workflows/nightly.yml/badge.svg)](https://github.com/ParthAgrawal-07/fraudlens/actions/workflows/nightly.yml)
 
-FraudLens scores card payments with a distilled ONNX model, explains its decisions
-and monitors drift. It includes a LightGBM baseline, a Temporal Transformer and a GRU.
+Real-time payment rails such as UPI settle in seconds, so a fraud check has to answer
+inside the payment: tens of milliseconds, from features that are current up to the
+customer's previous transaction, with a reason a reviewer can act on. FraudLens is that
+check, end to end: point-in-time features shared by training and serving, a model ladder
+from logistic regression to a Temporal Transformer written from scratch, a stacked
+ensemble distilled into a 0.6 ms ONNX model, a FastAPI scoring service on Redis, and a
+drift-to-retrain loop with shadow mode and A/B tests. It trains on the
+[IEEE-CIS](https://www.kaggle.com/competitions/ieee-fraud-detection) card-not-present
+e-commerce data, the largest public labelled payment-fraud dataset.
+
+**Live demo:** <!-- DEMO_URL --> *not deployed yet; the [Render steps](#live-demo-on-render) are ready.*
+Once it is up, score a payment of the demo customer who usually spends small amounts:
+
+```bash
+curl -s https://fraudlens-api.onrender.com/v1/score -H 'content-type: application/json' \
+  -d '{"transaction_id": 9000001, "amount": 2400, "user_key": "demo-regular", "product_cd": "W"}'
+# {"fraud_probability": ..., "decision": "approve|review|block", "reasons": [...], "model_version": ...}
+```
 
 **Upgrading to bundle format 2** requires rebuilding the training artifacts and warming
 a fresh Redis namespace. See the [migration and rollback steps](docs/adr/0019-serving-policy-and-rollout.md).
+
+## Architecture
+
+Training and serving import the same feature definitions (`core/features`): Polars
+computes them over history for training, Redis keeps them current for serving, and a
+replay test proves both give the same values ([ADR-0012](docs/adr/0012-redis-online-features.md)).
+
+```mermaid
+flowchart LR
+    subgraph training["Training path (offline, make targets)"]
+        raw[IEEE-CIS CSV] --> silver[(silver Parquet)]
+        silver --> splits[time-based splits<br/>7-day gaps]
+        splits --> offline[Polars engine]
+        splits --> seq[user histories]
+        offline --> lgbm[LightGBM]
+        seq --> gru[GRU / Transformer]
+        lgbm --> ens[stacked ensemble<br/>calibrated]
+        gru --> ens
+        ens --> student[distilled student<br/>ONNX]
+        student --> bundle[(serving bundle<br/>+ INT8 copy)]
+    end
+    subgraph shared["core/features: one module"]
+        specs[FeatureSpec list<br/>windows, z-score, rates, new-device]
+    end
+    subgraph serving["Serving path (FastAPI)"]
+        req[POST /v1/score] --> online[Redis engine<br/>one round trip]
+        online --> enc[encode history]
+        enc --> onnx[ONNX Runtime]
+        onnx --> policy[calibration +<br/>review/block bands]
+        policy --> reasons[surrogate reasons]
+        reasons --> resp[decision]
+        resp --> log[(score log)]
+        log --> drift[drift job] --> retrain[retrain, shadow, A/B]
+    end
+    specs --> offline
+    specs --> online
+    bundle --> onnx
+    retrain --> bundle
+```
+
+## Results
+
+All on IEEE-CIS, split by time 70 / 15 / 15 with 7-day gaps. Validation has 56,669
+transactions (1,870 frauds); the test split was scored **once**, by the final ensemble
+(`reports/test_evaluation.json` records when). Headline metrics are PR-AUC and recall at
+a 1% false-positive rate, never accuracy ([ADR-0004](docs/adr/0004-metrics-and-cost-matrix.md)).
+
+| Model | Rows | PR-AUC | Recall at 1% FPR | CPU p50 per transaction |
+|---|---|---:|---:|---:|
+| Random scores (the floor) | test | 0.039 | 1.1% | |
+| Logistic regression | validation | *not run on the full data yet (`make train-lr`)* | | |
+| LightGBM, tuned with Optuna | validation | 0.589 | 50.2% | 27.7 ms |
+| GRU, 3 seeds | validation | 0.516 ± 0.009 | 44.5% | 1.4 ms |
+| Temporal Transformer, 3 seeds | validation | 0.462 ± 0.024 | 39.2% | 2.1 ms |
+| Ensemble (LightGBM + GRU, calibrated) | later half of validation | 0.619 | 52.9% | 37.4 ms |
+| **Ensemble** | **test, once** | **0.556** | **46.4%** | |
+| Distilled student, ONNX (what the API serves) | later half of validation | 0.513 | 44.9% | 0.60 ms |
+
+Sources: [docs/model_comparison.md](docs/model_comparison.md) (seeds, slices by history
+length and amount), [reports/final_test.md](reports/final_test.md),
+[reports/distillation.md](reports/distillation.md),
+[reports/model_comparison.md](reports/model_comparison.md). LightGBM leads every slice;
+the GRU beat the Transformer, so the ensemble stacks LightGBM with the GRU. The student
+gives up 0.11 PR-AUC against its teacher for a 62x faster answer. The
+[model card](docs/model_card.md) has the slices and limits.
+
+### v1 vs v2
+
+v2 serves the offline-optimized ONNX graph and, when it keeps PR-AUC within one point, a
+dynamic INT8 copy ([ADR-0020](docs/adr/0020-onnx-optimization-and-int8.md)).
+`make bench-compare` produces the table (p50/p99, highest rate within 50 ms p99, model
+size, PR-AUC, recall at 1% FPR) in [docs/perf/bench-compare.md](docs/perf/bench-compare.md).
+The committed table is from the synthetic fixture until the real-data run is in; what
+that run showed:
+
+- The INT8 student file is about 5 times smaller (483 KB to 96 KB) with no decision
+  changed, but dynamic quantization makes one row slightly slower (0.15 to 0.21 ms).
+- One row takes about 0.15 ms in ONNX Runtime within a 4 ms request; under load the
+  [py-spy profile](docs/perf/v1-hotspots.md) splits busy samples between the model call
+  (18%) and the Redis client (24%), the rest spread over Python. v2 does not move request latency;
+  micro-batching concurrent model calls measured no gain and stays off
+  ([ADR-0021](docs/adr/0021-micro-batching.md)). The throughput lever is more API
+  workers, not a faster model.
+- `make features` runs 24% faster with 31% less peak memory and byte-identical output
+  ([docs/perf/features-speed.md](docs/perf/features-speed.md)).
+
+### Drift demo
+
+`make replay` injects a velocity attack (a few cards, many small purchases from new
+devices), `make drift` flags it with KS and PSI tests, `make retrain` trains a candidate on
+the recent labels, and the API runs it in shadow and then in an A/B split by card before
+`make promote` ([docs/drift_demo.md](docs/drift_demo.md)). On the fixture the loop runs end to
+end and the A/B verdict is correctly *inconclusive* (about 150 frauds per arm is too few);
+the real-data numbers are still to be filled.
+
+## Design decisions
+
+| # | Decision |
+|---|---|
+| [0001](docs/adr/0001-architecture.md) | Hexagonal architecture with one feature module shared by training and serving |
+| [0002](docs/adr/0002-dataset-and-user-key.md) | IEEE-CIS as the dataset and a derived user key |
+| [0003](docs/adr/0003-time-based-splits.md) | Time-based splits with a 7-day gap, expanding-window CV |
+| [0004](docs/adr/0004-metrics-and-cost-matrix.md) | PR-AUC and recall at 1% FPR as headline metrics, with a cost matrix |
+| [0005](docs/adr/0005-point-in-time-features.md) | Point-in-time features with a label delay, not a feature store |
+| [0006](docs/adr/0006-gradient-boosting-and-tuning.md) | LightGBM tuned with Optuna on rolling time folds |
+| [0007](docs/adr/0007-sequence-dataset.md) | Sequence dataset: history length, window and padding |
+| [0008](docs/adr/0008-temporal-transformer.md) | Temporal Transformer architecture, from `torch.nn` primitives |
+| [0009](docs/adr/0009-imbalance-loss-and-training-loop.md) | Focal loss and the sequence training loop |
+| [0010](docs/adr/0010-stacked-ensemble-and-thresholds.md) | Stacked ensemble, calibration and decision thresholds |
+| [0011](docs/adr/0011-distilled-onnx-student.md) | Distil the ensemble into one small ONNX student |
+| [0012](docs/adr/0012-redis-online-features.md) | Online features in Redis, proved equal to offline by replay |
+| [0013](docs/adr/0013-scoring-api.md) | Scoring API design and reasons from a linear surrogate |
+| [0014](docs/adr/0014-meta-model-without-raw-signals.md) | Meta-model on the two base scores only |
+| [0015](docs/adr/0015-cap-on-blocked-legitimate-transactions.md) | Cap blocking at 3% of legitimate transactions |
+| [0016](docs/adr/0016-drift-detection.md) | Drift detection with KS and PSI, plus recall on delayed labels |
+| [0017](docs/adr/0017-shadow-ab-rollout.md) | Shadow mode, then an A/B test, then promotion |
+| [0018](docs/adr/0018-hosting-on-render.md) | Host the demo on Render's free plan from a released image |
+| [0019](docs/adr/0019-serving-policy-and-rollout.md) | Bind the decision policy to the model that serves it |
+| [0020](docs/adr/0020-onnx-optimization-and-int8.md) | Offline ONNX optimization and an INT8 copy behind a quality gate |
+| [0021](docs/adr/0021-micro-batching.md) | Micro-batching built and tested, off in v2 |
+
+## Testing strategy
+
+- **Unit and property tests** on CPU in seconds, on synthetic fixtures only; no test
+  reaches the internet (`tests/conftest.py` fails any public connection).
+- **Leakage guards**: point-in-time checks on every feature, time-ordered splits, and a
+  test split that a guard file allows to be scored once.
+- **Training-serving skew**: the same transactions replayed through Redis must give the
+  offline features exactly (counts, flags) or within 1e-6.
+- **Model behaviour**: invariance (columns the model does not read never move the score)
+  and directional tests (ten times the usual amount raises it); ONNX vs PyTorch parity to
+  1e-4; the optimized graph vs the export to 1e-5.
+- **API and serving**: contract tests, batching correctness, stale-bundle and
+  stale-optimization refusals, the image serving v2 in CI.
+- **Load**: Locust steps nightly against the container, failing on errors, p99 over
+  50 ms or throughput under 90% of target. The full matrix is under
+  [Which checks run when](#which-checks-run-when).
+
+## Limitations
+
+- **Dataset.** IEEE-CIS is US card-not-present e-commerce from 2017-18, six months long,
+  with chargeback labels (undisputed fraud counts as legitimate). The UPI framing is the
+  motivation, not the data.
+- **Synthetic drift.** The velocity attack is injected, not observed; it tests the loop,
+  not how real fraud drifts.
+- **User key.** There is no customer id; `user_key` approximates one from card and
+  address fields ([ADR-0002](docs/adr/0002-dataset-and-user-key.md)), so shared or
+  reissued cards blur history features.
+- **Latency.** The committed load test on a shared machine missed the 50 ms p99 target
+  even at 25 requests/s ([docs/perf/v1-load.md](docs/perf/v1-load.md)); on 4 CPUs with
+  the fixture model one worker held it to about 200 requests/s. The bottleneck is the
+  Python request path, not the model. Rerun on the deployment hardware before quoting
+  latency.
+- **Costs** in the decision policy (USD 5 per wrongly blocked payment, USD 1 per review)
+  are assumptions to replace with real operations data.
+
+## What I would add next
+
+- A graph neural network over cards, devices and addresses to find mule rings that no
+  single card's history shows.
+- Self-supervised pretraining of the sequence encoder on unlabelled transactions, since
+  labels arrive late and only for disputed payments.
+- At scale: Feast for the feature registry and Kafka for the event stream in place of
+  direct Redis writes, with the same feature definitions.
 
 ## Quick start
 
@@ -152,7 +332,7 @@ that target even at 25 requests/s. Nightly checks now fail on request errors, p9
 the calibrated ONNX student and temporary int8 inference on the same validation rows.
 The result in `reports/serving_comparison.json` excludes Redis and HTTP.
 
-### v1 vs v2
+### Serving optimizations
 
 `FRAUDLENS_OPTIMIZATIONS` switches serving optimizations on by name (comma separated);
 empty is v1 exactly, and `/ready` lists the ones in use. `make bench-compare` starts a
@@ -272,21 +452,6 @@ Restart without candidate settings after promotion. See
 [ADR-0019](docs/adr/0019-serving-policy-and-rollout.md) and
 [the attack demo](docs/drift_demo.md).
 
-## Results so far
-
-First full run on IEEE-CIS (2026-12-16, Kaggle GPU), on the validation split of 56,669
-transactions with 1,870 frauds. The sequence models are the mean over three seeds.
-
-| Model | PR-AUC | Recall at 1% FPR | CPU latency p50 (ms) |
-|---|---|---|---|
-| LightGBM, tuned | 0.589 | 50.2% | 27.7 |
-| GRU | 0.516 | 44.5% | 1.4 |
-| Temporal Transformer | 0.462 | 39.2% | 2.1 |
-
-LightGBM leads on every slice; the findings, slices and caveats are in
-[docs/model_comparison.md](docs/model_comparison.md) and the model card in
-[docs/model_card.md](docs/model_card.md).
-
 ## Which checks run when
 
 | When | Workflow | What runs | Why there |
@@ -334,7 +499,8 @@ data/              downloaded and derived data (git-ignored)
 - [CLAUDE.md](CLAUDE.md): the rules every change follows
 - [Requirements](docs/requirements.md): functional and non-functional targets, each with a story
 - [Architecture overview](docs/architecture/overview.md), [data pipeline](docs/architecture/data-pipeline.md), [evaluation](docs/architecture/evaluation.md), [features](docs/architecture/features.md) and [ADRs](docs/adr)
-- [Scoring API load test](docs/perf/v1-load.md)
+- [Scoring API load test](docs/perf/v1-load.md), [v1 vs v2](docs/perf/bench-compare.md), [ONNX and INT8](docs/adr/0020-onnx-optimization-and-int8.md), [feature build speed](docs/perf/features-speed.md)
+- [Model card](docs/model_card.md), [changelog](CHANGELOG.md)
 - [Stand-up log](docs/standup.md)
 
 ## License

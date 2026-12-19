@@ -154,8 +154,9 @@ fixture-model: ## The whole training pipeline on the synthetic fixture, CPU, sma
 	$(MAKE) bundle BUNDLE_ROWS=5000 FRAUDLENS_BUNDLE_DIR=build/bundle $(FIXTURE_FLAGS)
 	$(MAKE) optimize-onnx FRAUDLENS_BUNDLE_DIR=build/bundle $(FIXTURE_FLAGS)
 
-release-bundle: ## Pack the serving bundle for a GitHub release (FL-22) -> build/fraudlens-bundle.tar.gz
+release-bundle: ## Pack the serving bundle with its optimized copies for a GitHub release (FL-22, FL-28) -> build/fraudlens-bundle.tar.gz
 	@test -f $(or $(FRAUDLENS_BUNDLE_DIR),bundle)/bundle.json || { echo "no bundle in $(or $(FRAUDLENS_BUNDLE_DIR),bundle)/: run make bundle first"; exit 2; }
+	@test -f $(or $(FRAUDLENS_BUNDLE_DIR),bundle)/optimized/manifest.json || { echo "no optimized models in $(or $(FRAUDLENS_BUNDLE_DIR),bundle)/optimized/: run make optimize-onnx first (the v2 API needs them)"; exit 2; }
 	mkdir -p build
 	tar -czf build/fraudlens-bundle.tar.gz --exclude=./candidate -C $(or $(FRAUDLENS_BUNDLE_DIR),bundle) .
 	@echo "build/fraudlens-bundle.tar.gz: attach it to a release, e.g. gh release create v0.5.0 build/fraudlens-bundle.tar.gz"

@@ -2,7 +2,7 @@ name: Release image
 
 # FL-22 (ADR-0018): build the API image for a GitHub release and deploy it to Render.
 #
-# 1. make bundle && make release-bundle      -> build/fraudlens-bundle.tar.gz
+# 1. make bundle && make optimize-onnx && make release-bundle -> build/fraudlens-bundle.tar.gz
 # 2. gh release create v0.5.0 build/fraudlens-bundle.tar.gz --title v0.5.0 --notes "..."
 # 3. This workflow builds the image from the code at the tag with that bundle baked in,
 #    smoke-tests it against Redis, pushes ghcr.io/<owner>/fraudlens-api:<tag> and :latest,
@@ -59,6 +59,7 @@ jobs:
           fi
           tar -xzf build/fraudlens-bundle.tar.gz -C build/bundle --no-same-owner
           test -f build/bundle/bundle.json && test -f build/bundle/student.onnx
+          test -f build/bundle/optimized/manifest.json  # make optimize-onnx before make release-bundle
           python3 -c "import json; b = json.load(open('build/bundle/bundle.json')); print(json.dumps({k: b.get(k) for k in ('model_name', 'model_version', 'data_version')}))"
 
       - name: Build the image
@@ -66,9 +67,11 @@ jobs:
 
       - name: Smoke test (seeded demo customer, landing page), size and memory
         run: |
+          # v2 as render.yaml runs it (FL-28): the optimized graph, plus INT8 when its gate kept it
+          opts=$(python3 -c "import json; m = json.load(open('build/bundle/optimized/manifest.json')); print('onnx_opt,int8' if m['int8']['kept'] else 'onnx_opt')")
           docker run -d --name api --network host \
             -e PORT=8000 -e FRAUDLENS_REDIS_URL=redis://localhost:6379/0 -e FRAUDLENS_SEED_DEMO=true \
-            "$IMAGE:$TAG"
+            -e FRAUDLENS_OPTIMIZATIONS="$opts" "$IMAGE:$TAG"
           started=$(date +%s.%N)
           for _ in $(seq 60); do curl -fsS localhost:8000/ready > /dev/null && break; sleep 0.5; done
           ready=$(date +%s.%N)
