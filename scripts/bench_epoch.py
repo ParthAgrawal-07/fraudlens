@@ -40,9 +40,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     device = resolve_device(args.device)
     results = {}
-    for name, options in SETTINGS.items():
+    for name, (amp, workers) in SETTINGS.items():
         config = TrainerConfig(
-            epochs=args.epochs, device=args.device, patience=args.epochs, **options
+            epochs=args.epochs,
+            device=args.device,
+            patience=args.epochs,
+            amp=amp,
+            num_workers=workers,
         )
         run = train_one(
             Settings(), kind=args.model, seed=args.seed, trainer_config=config, use_mlflow=False
