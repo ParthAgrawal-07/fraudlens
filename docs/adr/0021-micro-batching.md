@@ -1,6 +1,8 @@
-# ADR 0021 · Micro-batching is built and tested, but stays off in v2
+# ADR-0021: Micro-batching is built and tested, but stays off in v2
 
-**Status** Proposed
+- Status: proposed
+- Date: 2026-12-19
+- Story: FL-26 (#26)
 
 ## Context
 
