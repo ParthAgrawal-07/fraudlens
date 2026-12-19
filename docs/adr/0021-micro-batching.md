@@ -68,9 +68,9 @@ The model stage gets slower with batching, because callers now wait for each oth
 
 ## Consequences
 
-- v2 does not claim a throughput gain from batching. The interview kit says so, with
-  these numbers: profiling before optimizing would have pointed at the Python request
-  path, not the model.
+- v2 does not claim a throughput gain from batching, and the README says so with these
+  numbers: profiling before optimizing would have pointed at the Python request path,
+  not the model.
 - If the model grows (a larger student, the Transformer teacher served directly) the
   model share of a request rises and `microbatch` becomes worth measuring again. The
   harness makes that one command.
