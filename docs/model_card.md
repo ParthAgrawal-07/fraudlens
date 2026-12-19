@@ -1,11 +1,69 @@
-# Model card: fraudlens-lgbm
+# Model card: FraudLens
 
-Filled in as the project goes. The metrics come from the first full-data run on
-2026-12-16 ([GPU notebook](../notebooks/train_on_gpu.ipynb) on Kaggle, data version
-`be5409a833af`); numbers still marked *to fill* have not been run on the real data yet.
-None of the numbers below come from the 2,000-row fixture.
+Filled in as the project went; Sprint 6 adds the final system below. The metrics come
+from the full-data runs on IEEE-CIS (data versions `be5409a833af` for the base models,
+`7c985bfa01bf` for the ensemble and student); numbers still marked *to fill* have not
+been run on the real data yet. None of the numbers below come from the 2,000-row fixture.
 
-## Model details
+## Final system (v1.0.0)
+
+What the API serves is **`fraudlens-student`**: a GRU over the customer's last 16
+transactions plus an MLP on the current one (27,905 parameters, ONNX), distilled from the
+**`fraudlens-ensemble`** teacher, a logistic regression over the calibrated scores of the
+tuned LightGBM and a GRU (seeds 42 to 44). The student has its own Platt calibration and
+review and block thresholds, fitted on the later half of validation, with blocking capped
+at 3% of legitimate payments and review at 2% of all payments
+([ADR-0015](adr/0015-cap-on-blocked-legitimate-transactions.md),
+[ADR-0019](adr/0019-serving-policy-and-rollout.md)). v2 serves the same model as an
+offline-optimized graph and, when it passes its gate, an INT8 copy
+([ADR-0020](adr/0020-onnx-optimization-and-int8.md)).
+
+| Model | Rows | PR-AUC | ROC-AUC | Recall at 1% FPR | Precision there | Brier |
+|---|---|---:|---:|---:|---:|---:|
+| Ensemble (teacher) | test, scored once: 57,175, 2,146 frauds | 0.5558 | 0.9183 | 46.4% | 64.4% | 0.0233 |
+| Ensemble (teacher) | later half of validation: 28,335, 898 frauds | 0.6185 | | 52.9% | | 0.0177 |
+| Student, ONNX | later half of validation | 0.5129 | 0.8661 | 44.9% | 59.5% | 0.0204 |
+| Student, INT8 | later half of validation | *to fill (`make optimize-onnx`, `reports/quantization.md`)* | | | | |
+
+Sources: [reports/final_test.md](../reports/final_test.md),
+[reports/distillation.md](../reports/distillation.md),
+[reports/model_comparison.md](../reports/model_comparison.md). The student answers in
+0.60 ms at the median on one CPU against 37.4 ms for the teacher (62 times faster) and
+gives up 0.106 PR-AUC for it.
+
+**Slices on validation** (PR-AUC; from [model_comparison.md](model_comparison.md), base
+models, before any threshold):
+
+| Slice | Rows | Frauds | LightGBM | GRU |
+|---|---:|---:|---:|---:|
+| No earlier transactions | 16,997 | 511 | 0.527 | 0.494 |
+| 1 to 5 earlier | 22,271 | 773 | 0.534 | 0.447 |
+| 6 to 20 earlier | 14,017 | 427 | 0.685 | 0.591 |
+| 21 or more earlier | 3,384 | 159 | 0.899 | 0.683 |
+| Amount under $50 | 18,319 | 682 | 0.686 | 0.618 |
+| $50 to $200 | 28,716 | 799 | 0.524 | 0.455 |
+| $200 to $1,000 | 8,819 | 369 | 0.553 | 0.472 |
+| $1,000 and over | 815 | 20 | 0.244 | 0.167 |
+
+The models are strongest for customers with long histories and weakest on large
+amounts, which matter most for loss and have the fewest frauds (20). Slices of the
+student and the ensemble by product, device and card type are *to fill*.
+
+**Test-split history.** The first test evaluation gave the ensemble PR-AUC 0.320, while
+LightGBM alone scored 0.535 and the GRU 0.514 on the same rows. The meta-model also read
+the raw `user_txn_count_24h`, which it never clipped. In the second test week a burst
+of payments under one customer key pushed that count far beyond anything seen in
+validation, so legitimate payments rose to the top of the ranking: PR-AUC 0.213 and
+recall 0% at 1% FPR that week, while LightGBM held 0.564
+([reports/diagnosis_test_drop.md](../reports/diagnosis_test_drop.md)).
+With the meta-model reading only the two model scores
+([ADR-0014](adr/0014-meta-model-without-raw-signals.md)), the test PR-AUC is 0.556. That
+second test read is a recorded reuse of the test split (`--allow-test-reuse`), so 0.556
+is less untouched than a first read would be.
+
+## Earlier card: the LightGBM base model
+
+### Model details
 
 - **Name and registry entry:** `fraudlens-lgbm` in the MLflow model registry, one version
   per `make train-lgbm` run. Each version carries the booster, `feature_schema.json`

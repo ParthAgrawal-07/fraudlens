@@ -40,6 +40,13 @@ services:
       # One ONNX Runtime thread: the free instance has a fraction of one CPU.
       - key: OMP_NUM_THREADS
         value: "1"
+      # v2 (FL-28, ADR-0020, ADR-0021): the offline-optimized graph and the INT8 copy from
+      # make optimize-onnx, which must be in the release bundle. Remove int8 if the
+      # real-data gate rejected it (reports/quantization.md); empty this for v1.
+      - key: FRAUDLENS_OPTIMIZATIONS
+        value: onnx_opt,int8
+      - key: FRAUDLENS_ONNX_THREADS
+        value: "1"
 
   - type: keyvalue
     name: fraudlens-features

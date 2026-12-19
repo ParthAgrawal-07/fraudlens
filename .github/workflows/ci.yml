@@ -111,6 +111,8 @@ jobs:
         run: uv run python scripts/eda.py --data-dir build/fixture-data --docs-dir build/eda --synthetic
       - name: make bundle on the fixture (student, encoder state, surrogate)
         run: make bundle BUNDLE_ROWS=5000 DATA_DIR=build/fixture-data FRAUDLENS_REPORTS_DIR=build/reports FRAUDLENS_CHECKPOINT_DIR=build/checkpoints FRAUDLENS_BUNDLE_DIR=build/bundle
+      - name: make optimize-onnx on the fixture (optimized graph, INT8 behind its gate)
+        run: make optimize-onnx DATA_DIR=build/fixture-data FRAUDLENS_REPORTS_DIR=build/reports FRAUDLENS_BUNDLE_DIR=build/bundle
       - name: scoring API answers /ready and scores a transaction
         env:
           FRAUDLENS_BUNDLE_DIR: build/bundle
@@ -126,8 +128,14 @@ jobs:
         run: |
           pkill -f "uvicorn fraudlens.bootstrap" || true
           docker build --build-arg BUNDLE=build/bundle -t fraudlens-api:ci .
-          docker run -d --name api --network host -e FRAUDLENS_REDIS_URL=redis://localhost:6379/2 fraudlens-api:ci
+          # v2 as Render runs it: the optimized graph, plus INT8 when its gate kept it
+          opts=$(python3 -c "import json; m = json.load(open('build/bundle/optimized/manifest.json')); print('onnx_opt,int8' if m['int8']['kept'] else 'onnx_opt')")
+          docker run -d --name api --network host -e FRAUDLENS_REDIS_URL=redis://localhost:6379/2 \
+            -e FRAUDLENS_OPTIMIZATIONS="$opts" fraudlens-api:ci
           for _ in $(seq 30); do curl -fsS localhost:8000/ready && break; sleep 1; done
+          curl -fsS localhost:8000/ready | python3 -c "import json, sys; r = json.load(sys.stdin); assert r['optimizations'] == sorted('$opts'.split(',')), r"
+          curl -fsS -X POST localhost:8000/v1/score -H 'content-type: application/json' \
+            -d '{"transaction_id": 2, "amount": 49.5, "user_key": "ci-user-2", "product_cd": "W"}' > /dev/null
           docker exec api python -c "import importlib.util as u; assert not u.find_spec('torch') and not u.find_spec('mlflow')"
           curl -fsS localhost:8000/ready
       - name: API logs

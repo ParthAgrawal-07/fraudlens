@@ -1,0 +1,56 @@
+# Changelog
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions
+follow [Semantic Versioning](https://semver.org/). Each story is a GitHub issue (FL-n).
+
+## [1.0.0] - unreleased
+
+The first complete release: training, serving, monitoring and the launch material.
+
+### Sprint 6: v2 optimizations and launch
+- `FRAUDLENS_OPTIMIZATIONS` switches serving optimizations on by name (empty is v1) and
+  `/ready` reports them; `make bench-compare` gives the v1 vs v2 table from one command
+  and `make profile` a py-spy flamegraph (FL-24). The PR #63 model benchmark moved to
+  `make bench-models`.
+- `make optimize-onnx`: an offline-optimized ONNX graph and a dynamic INT8 copy, kept only
+  if PR-AUC drops by less than one point, bound to the bundle by checksum (FL-25,
+  ADR-0020).
+- A thread-based micro-batcher for model calls (`microbatch`); measured no gain, so v2
+  is `onnx_opt,int8` (FL-26, ADR-0021).
+- `make features` reads only the columns it needs, runs feature queries together and
+  writes one split at a time: 24% faster, 31% less peak memory, identical files;
+  `make bench-features` and `make bench-epoch` measure it (FL-27).
+- Recruiter-ready README, final model card, this changelog, and the Render
+  blueprint and release workflow serving v2 (FL-28).
+
+### Serving correctness (PR #63)
+- Each exported model gets its own calibration and review and block thresholds; one
+  transactional Redis snapshot per request; bundle format 2 with fingerprints; staged
+  bundles with rollback; promotion only on version-matched evidence (ADR-0019).
+
+### Sprint 5: drift and deployment
+- Async replay with velocity-attack injection (FL-19); drift job, score log and Grafana
+  dashboard (FL-20, ADR-0016); retrain, shadow mode and A/B test (FL-21, ADR-0017);
+  Render blueprint, release image workflow and demo landing page (FL-22, ADR-0018); fast
+  PR checks with slow jobs nightly (FL-23).
+
+### Sprint 4: ensemble and serving
+- Calibrated stack of LightGBM and the GRU with cost-based thresholds, test scored once
+  (FL-15, ADR-0010; follow-ups ADR-0014 and ADR-0015 after the real-data run); distillation into one ONNX student (FL-16,
+  ADR-0011); Redis online features with a skew test (FL-17, ADR-0012); scoring API with
+  surrogate reasons, Docker image and load test (FL-18, ADR-0013).
+
+### Sprint 3: sequence models
+- Sequence dataset (FL-11, ADR-0007); Temporal Transformer from `torch.nn` primitives
+  (FL-12, ADR-0008); training loop with focal loss and a GRU baseline (FL-13, ADR-0009);
+  model comparison report (FL-14).
+
+### Sprint 2: features and baselines
+- Logistic regression baseline (FL-6); point-in-time feature module (FL-7, ADR-0005);
+  LightGBM tuned with Optuna (FL-8, ADR-0006); SHAP explanations (FL-9); behavioural
+  tests and the model card (FL-10).
+
+### Sprint 1: foundations
+- Repository, tooling and CI (FL-1); rules, requirements and templates (FL-2, ADR-0001);
+  data download, validation and Parquet (FL-3, ADR-0002); time-based splits, leakage
+  checks and EDA (FL-4, ADR-0003); evaluation harness (FL-5, ADR-0004).
