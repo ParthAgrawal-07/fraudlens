@@ -19,7 +19,11 @@ Two facts shape the answer:
 - **The model is a small share of a request.** One row takes about 0.15 ms in ONNX
   Runtime (ADR-0020); a request takes about 4 ms end to end. The rest is Python: request
   parsing and validation, encoding, the explanation, Redis client work and the response,
-  all under one interpreter lock in one uvicorn worker.
+  all under one interpreter lock in one uvicorn worker. Under 100 req/s the py-spy
+  profile (`make profile`, [docs/perf/v1-hotspots.md](../perf/v1-hotspots.md)) puts
+  ONNX Runtime's `Session.run` at 17.9% of busy thread samples and the Redis client's
+  send and receive at 24.4%; samples count every request thread, so calls that overlap
+  weigh more than their CPU time.
 
 ## Decision
 
