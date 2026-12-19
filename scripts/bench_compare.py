@@ -45,17 +45,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-import numpy as np
-
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from load_test import Step, run_step
 
 from fraudlens.bootstrap import build_student_model
 from fraudlens.config import OPTIMIZATIONS, Settings
-from fraudlens.core.ensemble import time_halves
-from fraudlens.core.evaluation import average_precision, operating_point
-from fraudlens.core.layout import DataLayout
 from fraudlens.core.serving import ServingBundle
+from fraudlens.training.serving_eval import calibrated_scores, late_validation, metrics
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -104,35 +100,17 @@ def max_rps(steps: Sequence[Step], budget: float, min_share: float = 0.9) -> flo
 
 def offline(settings: Settings, optimizations: frozenset[str], result: ModeResult) -> None:
     """Late-validation metrics of the model the API builds in this mode."""
-    from fraudlens.training.distill import to_numpy  # noqa: PLC0415 - needs PyTorch
-    from fraudlens.training.model_run import load_split  # noqa: PLC0415
-    from fraudlens.training.sequences import SequenceDataset, SequenceStore  # noqa: PLC0415
-
     mode = settings.model_copy(update={"optimizations": optimizations})
     bundle = ServingBundle.load(mode.bundle_dir)
-    layout = DataLayout(mode.data_dir)
-    store = SequenceStore.open(layout)
-    frame = load_split(layout, "val")
-    if store.metadata.encoder_hash != bundle.encoder_hash or not np.array_equal(
-        frame["transaction_id"].to_numpy(), store.split("val").transaction_id
-    ):
-        raise ValueError("bundle and validation inputs must match")
-    rows = np.flatnonzero(time_halves(frame["event_seconds"].to_numpy()).second).tolist()
-    labels = frame["is_fraud"].to_numpy()[rows]
-    dataset = SequenceDataset(store, "val")
+    data = late_validation(mode, bundle)
     model = build_student_model(mode, bundle)
-    chunks, started = [], time.perf_counter()
-    for i in range(0, len(rows), 256):
-        batch = to_numpy(dataset.gather(rows[i : i + 256], bundle.history))
-        raw = model.predict_tensors(batch)
-        chunks.append(bundle.policy.apply(raw) if bundle.policy else raw)
+    started = time.perf_counter()
+    scores = calibrated_scores(model.predict_tensors, data, bundle)
     elapsed = time.perf_counter() - started
-    scores = np.concatenate(chunks) if chunks else np.zeros(0)
-    result.rows, result.frauds = len(rows), int(labels.sum())
-    result.offline_ms_per_row = elapsed * 1000 / max(len(rows), 1)
-    if 0 < result.frauds < len(rows):
-        result.pr_auc = average_precision(labels, scores)
-        result.recall_at_1pct_fpr = operating_point(labels, scores, 0.01).recall
+    found = metrics(data.labels, scores)
+    result.rows, result.frauds = data.rows, data.frauds
+    result.offline_ms_per_row = elapsed * 1000 / max(data.rows, 1)
+    result.pr_auc, result.recall_at_1pct_fpr = found.pr_auc, found.recall_at_1pct_fpr
     result.model_mb = getattr(model, "size_bytes", bundle.onnx_path.stat().st_size) / 1e6
 
 

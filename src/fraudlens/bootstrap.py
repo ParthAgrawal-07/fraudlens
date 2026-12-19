@@ -11,13 +11,14 @@ import json
 import logging
 from typing import TYPE_CHECKING
 
-from fraudlens.adapters.onnx_model import OnnxModel
+from fraudlens.adapters.onnx_model import OnnxModel, tuned_options
 from fraudlens.adapters.redis_features import RedisOnlineFeatureEngine
 from fraudlens.adapters.redis_score_log import RedisScoreLog
 from fraudlens.adapters.system_clock import SystemClock
 from fraudlens.config import Settings
 from fraudlens.core.demo import demo_transactions
 from fraudlens.core.features import FeatureConfig, FeatureStoreUnavailableError
+from fraudlens.core.optimized import OptimizedModels
 from fraudlens.core.policy import StudentPolicy
 from fraudlens.core.ports import Clock, RawDataDownloader, TensorModel
 from fraudlens.core.scoring import ScoringService
@@ -128,8 +129,22 @@ def build_student_model(settings: Settings, bundle: ServingBundle) -> TensorMode
     ``make bench-compare`` scores offline through this function too, so its offline
     metrics are those of the model the API runs in each mode.
     """
-    del settings  # v1: the bundle's ONNX graph as exported
-    return OnnxModel(bundle.onnx_path)
+    if not settings.optimizations:
+        return OnnxModel(bundle.onnx_path)  # v1: the exported graph, default session
+    optimized = OptimizedModels.load(bundle)
+    path = bundle.onnx_path
+    if settings.uses("int8"):
+        if not optimized.int8.kept:
+            msg = (
+                f"int8 was rejected by make optimize-onnx ({optimized.int8.reason}); "
+                "take it out of FRAUDLENS_OPTIMIZATIONS"
+            )
+            raise ValueError(msg)
+        path = optimized.int8_path
+    elif settings.uses("onnx_opt"):
+        path = optimized.opt_path
+    options = tuned_options(settings.onnx_threads) if settings.uses("onnx_opt") else None
+    return OnnxModel(path, options=options)
 
 
 def build_candidate(settings: Settings, bundle: ServingBundle) -> tuple[OnnxModel | None, str]:
