@@ -2,17 +2,21 @@
 
 from __future__ import annotations
 
+import time
+from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import fakeredis
+import numpy as np
 import pytest
 
 from fraudlens.adapters.onnx_model import OnnxModel
 from fraudlens.bootstrap import build_student_model
 from fraudlens.config import Settings
 from fraudlens.core.batching import MicroBatcher
+from fraudlens.core.ports import TensorInputs
 from fraudlens.core.scoring import ScoringService
 from fraudlens.core.serving import ServingBundle
 from tests.serving.conftest import FixedClock, engine_for
@@ -37,6 +41,21 @@ def _transactions(n: int) -> list[dict[str, Any]]:
     ]
 
 
+class SlowModel:
+    """The real model, 2 ms slower per call, so concurrent scores overlap in the model."""
+
+    def __init__(self, model: OnnxModel) -> None:
+        self.model = model
+
+    @property
+    def input_names(self) -> Sequence[str]:
+        return self.model.input_names
+
+    def predict_tensors(self, inputs: TensorInputs) -> np.ndarray[Any, Any]:
+        time.sleep(0.002)
+        return self.model.predict_tensors(inputs)
+
+
 def _service(bundle: ServingBundle, model: Any) -> ScoringService:
     engine = engine_for(bundle, fakeredis.FakeRedis(decode_responses=True))
     return ScoringService(bundle, model, engine, FixedClock())
@@ -59,7 +78,7 @@ def test_batched_scores_equal_direct_scores(
     direct = _service(bundle, onnx_model)
     expected = {t["transaction_id"]: direct.score(t) for t in transactions}
 
-    batcher = MicroBatcher(onnx_model, max_wait_ms=5, max_batch=16)
+    batcher = MicroBatcher(SlowModel(onnx_model), max_wait_ms=5, max_batch=16)
     batched = _service(bundle, batcher)
     with ThreadPoolExecutor(workers) as pool:
         results = list(pool.map(batched.score, transactions))
