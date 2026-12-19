@@ -2,6 +2,8 @@
 
 Written by `make bench-compare` on 2026-12-19 05:29 UTC for `fraudlens-student:1` (data version `9cf814737c51`, data in `build/fixture-data`).
 
+> Synthetic fixture data: these numbers check the harness, not the model. Run it on the real data for results.
+
 | Mode | Optimizations | p50 ms @50 | p99 ms @50 | Max RPS, p99 ≤ 50 ms | Model MB | PR-AUC | Recall @ 1% FPR |
 |---|---|---:|---:|---:|---:|---:|---:|
 | v1 | (none) | 3 | 11 | 204 | 0.483 | 0.0607 | 0.000 |
