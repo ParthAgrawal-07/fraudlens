@@ -22,10 +22,11 @@ from fraudlens.config import Settings
 from fraudlens.training.train_sequence import train_one
 from fraudlens.training.trainer import TrainerConfig, resolve_device
 
-SETTINGS = {
-    "fp32, 0 workers": {"amp": False, "num_workers": 0},
-    "amp, 0 workers": {"amp": True, "num_workers": 0},
-    "amp, 2 workers": {"amp": True, "num_workers": 2},
+#: Name -> (mixed precision, DataLoader workers).
+SETTINGS: dict[str, tuple[bool, int]] = {
+    "fp32, 0 workers": (False, 0),
+    "amp, 0 workers": (True, 0),
+    "amp, 2 workers": (True, 2),
 }
 
 
