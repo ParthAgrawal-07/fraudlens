@@ -101,7 +101,9 @@ def train_one(
         num_workers=trainer_config.num_workers,
         pin_memory=pin,
     )
-    val_loader = make_loader(val_set, batch_size=EVAL_BATCH, shuffle=False, seed=seed)
+    val_loader = make_loader(
+        val_set, batch_size=EVAL_BATCH, shuffle=False, seed=seed, pin_memory=pin
+    )  # FL-27: pinned like the training batches, so the copy to the GPU overlaps
     trainer = Trainer(model, loss, trainer_config)
     started = time.perf_counter()
     train_result = trainer.fit(train_loader, val_loader, val_labels)

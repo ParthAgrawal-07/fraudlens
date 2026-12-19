@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import argparse
 import json
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from datetime import timedelta
 from pathlib import Path
 
@@ -34,22 +34,28 @@ def features_path(layout: DataLayout, split: str) -> Path:
     return layout.gold_dir / f"features_{split}.parquet"
 
 
-def build_feature_tables(layout: DataLayout, config: FeatureConfig) -> dict[str, pl.DataFrame]:
-    silver = pl.read_parquet(layout.silver_transactions)
+def iter_feature_tables(
+    layout: DataLayout, config: FeatureConfig
+) -> Iterator[tuple[str, pl.DataFrame]]:
+    """Each split's rows with the features joined on, one split at a time (FL-27)."""
+    # A lazy scan, so only the dozen columns the features read leave the file (IEEE-CIS
+    # silver has over 400), and none when the timeline cache is used.
+    silver = pl.scan_parquet(layout.silver_transactions)
     features = cached_features(layout, silver, config)
-    tables: dict[str, pl.DataFrame] = {}
     for split in SPLITS:
         rows = pl.read_parquet(layout.gold_split(split))
         clash = [c for c in features.columns[1:] if c in rows.columns]
         if clash:
             msg = f"gold/{split}.parquet already has feature columns {clash}"
             raise ValueError(msg)
-        tables[split] = rows.join(features, on="transaction_id", how="left", maintain_order="left")
-    return tables
+        yield split, rows.join(features, on="transaction_id", how="left", maintain_order="left")
 
 
-def null_shares(tables: dict[str, pl.DataFrame]) -> dict[str, float]:
-    train = tables["train"]
+def build_feature_tables(layout: DataLayout, config: FeatureConfig) -> dict[str, pl.DataFrame]:
+    return dict(iter_feature_tables(layout, config))
+
+
+def null_shares(train: pl.DataFrame) -> dict[str, float]:
     if train.is_empty():
         return {}
     return {
@@ -60,8 +66,11 @@ def null_shares(tables: dict[str, pl.DataFrame]) -> dict[str, float]:
 
 def run(settings: Settings, config: FeatureConfig, *, use_mlflow: bool = True) -> dict[str, object]:
     layout = DataLayout(settings.data_dir)
-    tables = build_feature_tables(layout, config)
-    for split, table in tables.items():
+    rows: dict[str, int] = {}
+    shares: dict[str, float] = {}
+    # FL-27: write and drop each split before building the next, so only one wide
+    # table (the largest, train) is in memory at a time.
+    for split, table in iter_feature_tables(layout, config):
         path = features_path(layout, split)
         source = split_signature(layout, split)
         table.write_parquet(path)
@@ -71,12 +80,16 @@ def run(settings: Settings, config: FeatureConfig, *, use_mlflow: bool = True) -
             ),
             encoding="utf-8",
         )
+        rows[split] = table.height
+        if split == "train":
+            shares = null_shares(table)
+        del table
     summary: dict[str, object] = {
         "features": [spec.name for spec in FEATURE_SPECS],
         "label_delay_days": config.label_delay / timedelta(days=1),
         "prior_strength": config.prior_strength,
-        "rows": {split: table.height for split, table in tables.items()},
-        "null_shares_train": null_shares(tables),
+        "rows": rows,
+        "null_shares_train": shares,
     }
     if use_mlflow:
         with build_metrics_sink(settings, run_name="features") as sink:
@@ -88,7 +101,7 @@ def run(settings: Settings, config: FeatureConfig, *, use_mlflow: bool = True) -
                     "n_features": len(FEATURE_SPECS),
                 }
             )
-            sink.log_metrics(null_shares(tables))
+            sink.log_metrics(shares)
     return summary
 
 
