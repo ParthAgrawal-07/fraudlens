@@ -5,9 +5,14 @@ Secrets are never fields here. The Kaggle client reads its own credentials from
 """
 
 from pathlib import Path
+from typing import Annotated, Any
 
-from pydantic import Field
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import Field, field_validator
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+
+#: FL-24: serving optimizations ``FRAUDLENS_OPTIMIZATIONS`` can switch on, by name. Each
+#: story of Sprint 6 adds the names it implements; an empty set is v1 behaviour exactly.
+OPTIMIZATIONS: frozenset[str] = frozenset()
 
 
 class Settings(BaseSettings):
@@ -48,3 +53,23 @@ class Settings(BaseSettings):
     # demo whose in-memory Redis may have been wiped.
     seed_demo: bool = False
     log_level: str = "INFO"
+    # FL-24: v2 serving optimizations, comma separated (e.g. "onnx_opt,int8"). Empty is v1.
+    optimizations: Annotated[frozenset[str], NoDecode] = frozenset()
+
+    @field_validator("optimizations", mode="before")
+    @classmethod
+    def _parse_optimizations(cls, value: Any) -> frozenset[str]:
+        if value is None:
+            return frozenset()
+        names = value.split(",") if isinstance(value, str) else list(value)
+        chosen = frozenset(str(n).strip().lower() for n in names if str(n).strip())
+        unknown = sorted(chosen - OPTIMIZATIONS)
+        if unknown:
+            known = ", ".join(sorted(OPTIMIZATIONS)) or "none yet"
+            msg = f"unknown optimizations {unknown}; known: {known}"
+            raise ValueError(msg)
+        return chosen
+
+    def uses(self, optimization: str) -> bool:
+        """True when ``optimization`` is switched on (FL-24)."""
+        return optimization in self.optimizations

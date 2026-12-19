@@ -182,6 +182,7 @@ def create_app(service_factory: ServiceFactory, *, title: str = "FraudLens") -> 
             model=service is not None,
             redis=redis,
             model_version=service.model_version if service is not None else None,
+            optimizations=sorted(service.optimizations) if service is not None else [],
         )
         return JSONResponse(body.model_dump(), status_code=200 if redis else 503)
 

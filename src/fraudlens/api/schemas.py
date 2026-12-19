@@ -163,6 +163,7 @@ class ReadyOut(BaseModel):
     model: bool
     redis: bool
     model_version: str | None = None
+    optimizations: list[str] = []  # FL-24: the v2 serving optimizations on (empty is v1)
 
 
 def _plain(value: object) -> float | str | None:

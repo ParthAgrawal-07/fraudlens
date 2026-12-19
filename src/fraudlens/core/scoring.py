@@ -90,6 +90,7 @@ class ScoringService:
         candidate_policy: StudentPolicy | None = None,
         treatment_share: float = 0.0,
         ab_salt: str = "fraudlens-ab",
+        optimizations: frozenset[str] = frozenset(),
     ) -> None:
         missing = [
             name
@@ -107,6 +108,8 @@ class ScoringService:
             raise ValueError(msg)
         self.bundle = bundle
         self.demo_seeded = False
+        #: FL-24: the v2 serving optimizations this service was built with (empty is v1).
+        self.optimizations = optimizations
         self._columns = {
             "amount",
             EVENT_TIME,

@@ -185,6 +185,7 @@ async def test_health_ready_and_metrics(client: httpx.AsyncClient) -> None:
         "model": True,
         "redis": True,
         "model_version": "fraudlens-student:1",
+        "optimizations": [],
     }
     await client.post("/v1/score", json=BODY)
     metrics = (await client.get("/metrics")).text
