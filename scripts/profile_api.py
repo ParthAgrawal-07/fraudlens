@@ -33,7 +33,14 @@ from load_test import run_step
 from fraudlens.config import Settings
 
 #: Leaf frames that only mean a thread was waiting for work.
-IDLE = ("wait (threading.py", "select (selectors.py", "_worker (", "run_forever", "epoll")
+IDLE = (
+    "wait (threading.py",
+    "select (selectors.py",
+    "_worker (",
+    "run_forever",
+    "epoll",
+    "(asyncio/runners.py",  # the event loop blocked in its native poll
+)
 
 
 def hotspots(collapsed: str, top: int = 3) -> list[tuple[str, int, float]]:
@@ -104,7 +111,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         f"{args.rate} samples/s on the API worker while Locust sent {args.rps} req/s for "
         f"{args.seconds} s. Flamegraph: [{args.output.name}]({args.output.name}).",
         "",
-        "Functions with the most samples of their own (idle threads left out):",
+        "Functions with the most samples of their own (idle threads left out). Samples count "
+        "every thread, so a call made by many request threads at once, or one that waits on "
+        "native code or the network, weighs more than its CPU time:",
         "",
         "| # | Function | Samples | Share of busy samples |",
         "|---:|---|---:|---:|",
