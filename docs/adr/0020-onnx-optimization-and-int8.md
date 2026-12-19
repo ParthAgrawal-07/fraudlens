@@ -1,6 +1,8 @@
-# ADR 0020 · Offline ONNX optimization and an INT8 copy behind a quality gate
+# ADR-0020: Offline ONNX optimization and an INT8 copy behind a quality gate
 
-**Status** Proposed
+- Status: proposed
+- Date: 2026-12-19
+- Story: FL-25 (#25)
 
 ## Context
 
