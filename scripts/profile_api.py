@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -62,6 +63,13 @@ def hotspots(collapsed: str, top: int = 3) -> list[tuple[str, int, float]]:
     return [(name, n, n / total) for name, n in leaves.most_common(top)] if total else []
 
 
+def tidy_svg(path: Path) -> None:
+    """Drop this machine's paths from the flamegraph's title and end it with a newline."""
+    text = path.read_text(encoding="utf-8")
+    text = re.sub(r">[^<>]*py-spy record [^<>]*<", ">py-spy record (make profile)<", text, count=1)
+    path.write_text(text.rstrip("\n") + "\n", encoding="utf-8")
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0] if __doc__ else None)
     parser.add_argument("--rps", type=int, default=50)
@@ -103,6 +111,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         for recorder in recorders:
             recorder.wait(args.seconds + 60)
         top = hotspots(raw.read_text(encoding="utf-8"))
+    tidy_svg(args.output)
     mode = ",".join(sorted(names)) or "v1 (no optimizations)"
     lines = [
         f"# Scoring hotspots: {mode}",
