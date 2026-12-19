@@ -36,6 +36,7 @@ from fraudlens.api.schemas import (
     TransactionIn,
 )
 from fraudlens.api.score_buffer import ScoreBuffer
+from fraudlens.core.batching import BatchTimeoutError
 from fraudlens.core.features import (
     FeatureStoreUnavailableError,
     OutOfOrderEventError,
@@ -245,6 +246,7 @@ def _add_problem_handlers(app: FastAPI) -> None:
         (OutOfOrderEventError, 409, "out-of-order", "Transaction older than the user's last"),
         (UnknownTransactionError, 404, "unknown-transaction", "Unknown transaction"),
         (FeatureStoreUnavailableError, 503, "feature-store-unavailable", "Service unavailable"),
+        (BatchTimeoutError, 503, "model-busy", "Service unavailable"),
     ]
     for error_type, status, slug, title in domain:
         app.add_exception_handler(error_type, _domain_handler(status, slug, title, request_id))

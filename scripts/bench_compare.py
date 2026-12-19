@@ -1,7 +1,7 @@
 """v1 vs v2 of the scoring API from one command (FL-24): ``make bench-compare``.
 
-For each mode (v1: no optimizations; v2: the names in ``--v2``, ``all`` for every known
-one) it
+For each mode (v1: no optimizations; v2: the names in ``--v2``: ``recommended``, the set
+ADR-0021 settles on, ``all`` for every known one, or a list) it
 
 1. scores late validation offline with the model the API builds in that mode
    (:func:`fraudlens.bootstrap.build_student_model`): PR-AUC, recall at 1% FPR and the
@@ -49,7 +49,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from load_test import Step, run_step
 
 from fraudlens.bootstrap import build_student_model
-from fraudlens.config import OPTIMIZATIONS, Settings
+from fraudlens.config import OPTIMIZATIONS, RECOMMENDED_V2, Settings
 from fraudlens.core.serving import ServingBundle
 from fraudlens.training.serving_eval import calibrated_scores, late_validation, metrics
 
@@ -74,8 +74,10 @@ class ModeResult:
 
 
 def resolve_modes(modes: Sequence[str], v2: str) -> dict[str, frozenset[str]]:
-    """Mode name -> optimization names. ``v2`` is ``all`` or a comma-separated list."""
-    names = OPTIMIZATIONS if v2 == "all" else frozenset(n.strip() for n in v2.split(",") if n)
+    """Mode name -> optimization names. ``v2`` is ``recommended`` (ADR-0021), ``all`` or a
+    comma-separated list."""
+    presets = {"all": OPTIMIZATIONS, "recommended": RECOMMENDED_V2}
+    names = presets.get(v2, frozenset(n.strip() for n in v2.split(",") if n.strip()))
     unknown = sorted(names - OPTIMIZATIONS)
     if unknown:
         msg = f"unknown optimizations {unknown}; known: {sorted(OPTIMIZATIONS)}"
@@ -289,7 +291,9 @@ def render(results: Sequence[ModeResult], args: argparse.Namespace, bundle: Serv
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0] if __doc__ else None)
     parser.add_argument("--modes", nargs="+", default=["v1", "v2"])
-    parser.add_argument("--v2", default="all", help="'all' or comma-separated names")
+    parser.add_argument(
+        "--v2", default="recommended", help="'recommended', 'all' or comma-separated names"
+    )
     parser.add_argument("--rps", type=int, nargs="+", default=[25, 50, 100, 200, 300, 400])
     parser.add_argument("--seconds", type=int, default=20)
     parser.add_argument("--reference-rps", type=int, default=50, help="step for p50/p99")

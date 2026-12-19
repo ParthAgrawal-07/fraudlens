@@ -32,6 +32,7 @@ def _load_script(name: str) -> ModuleType:
 def known(monkeypatch: pytest.MonkeyPatch) -> frozenset[str]:
     names = frozenset({"alpha", "beta"})
     monkeypatch.setattr(config, "OPTIMIZATIONS", names)
+    monkeypatch.setattr(config, "RECOMMENDED_V2", frozenset({"alpha"}))
     return names
 
 
@@ -76,6 +77,7 @@ def test_v1_model_is_the_bundle_graph(bundle: ServingBundle) -> None:
 def test_modes_resolve_all_and_reject_unknown_names(known: frozenset[str]) -> None:
     bench = _load_script("bench_compare")
     assert bench.resolve_modes(["v1", "v2"], "all") == {"v1": frozenset(), "v2": known}
+    assert bench.resolve_modes(["v2"], "recommended") == {"v2": config.RECOMMENDED_V2}
     assert bench.resolve_modes(["v2"], "beta") == {"v2": {"beta"}}
     with pytest.raises(ValueError, match="turbo"):
         bench.resolve_modes(["v2"], "turbo")

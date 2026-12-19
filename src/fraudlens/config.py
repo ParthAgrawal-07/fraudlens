@@ -12,7 +12,9 @@ from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 #: FL-24: serving optimizations ``FRAUDLENS_OPTIMIZATIONS`` can switch on, by name. Each
 #: story of Sprint 6 adds the names it implements; an empty set is v1 behaviour exactly.
-OPTIMIZATIONS: frozenset[str] = frozenset({"onnx_opt", "int8"})
+OPTIMIZATIONS: frozenset[str] = frozenset({"onnx_opt", "int8", "microbatch"})
+#: The set v2 runs with (FL-26, ADR-0021): micro-batching measured no gain, so it stays off.
+RECOMMENDED_V2: frozenset[str] = frozenset({"onnx_opt", "int8"})
 
 
 class Settings(BaseSettings):
@@ -57,6 +59,12 @@ class Settings(BaseSettings):
     optimizations: Annotated[frozenset[str], NoDecode] = frozenset()
     # FL-25: ONNX Runtime intra-op threads with onnx_opt (1 suits a one-CPU Render instance).
     onnx_threads: int = Field(default=1, ge=1)
+    # FL-26 microbatch: how long the first queued call waits for others, the most rows in
+    # one inference, the most calls waiting (more run directly) and the caller's timeout.
+    batch_wait_ms: float = Field(default=3.0, ge=0, le=50)
+    batch_max_rows: int = Field(default=32, ge=1)
+    batch_queue: int = Field(default=256, ge=1)
+    batch_timeout_seconds: float = Field(default=2.0, gt=0)
 
     @field_validator("optimizations", mode="before")
     @classmethod

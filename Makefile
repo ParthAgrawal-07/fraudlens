@@ -163,7 +163,7 @@ bench-models: ## Compare registered LightGBM, served ONNX and temporary int8 on 
 	$(RUN) python scripts/bench_models.py
 
 BENCH_MODES ?= v1 v2
-BENCH_V2 ?= all
+BENCH_V2 ?= recommended
 BENCH_STEPS ?= 25 50 100 200 300 400
 BENCH_SECONDS ?= 20
 BENCH_FLAGS ?=
