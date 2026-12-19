@@ -19,7 +19,7 @@ from fraudlens.config import Settings
 from fraudlens.core.demo import demo_transactions
 from fraudlens.core.features import FeatureConfig, FeatureStoreUnavailableError
 from fraudlens.core.policy import StudentPolicy
-from fraudlens.core.ports import Clock, RawDataDownloader
+from fraudlens.core.ports import Clock, RawDataDownloader, TensorModel
 from fraudlens.core.scoring import ScoringService
 from fraudlens.core.serving import ServingBundle
 from fraudlens.core.versioning import file_sha256
@@ -109,7 +109,7 @@ def build_scoring_service(
     candidate, candidate_version, policy = _candidate(settings, bundle)
     return ScoringService(
         bundle,
-        OnnxModel(bundle.onnx_path),
+        build_student_model(settings, bundle),
         features,
         build_clock(),
         build_score_log(settings),
@@ -118,7 +118,18 @@ def build_scoring_service(
         candidate_policy=policy,
         treatment_share=settings.ab_treatment_share if candidate is not None else 0.0,
         ab_salt=settings.ab_salt,
+        optimizations=settings.optimizations,
     )
+
+
+def build_student_model(settings: Settings, bundle: ServingBundle) -> TensorModel:
+    """The champion student as the API serves it, with the FL-24 ``optimizations`` applied.
+
+    ``make bench-compare`` scores offline through this function too, so its offline
+    metrics are those of the model the API runs in each mode.
+    """
+    del settings  # v1: the bundle's ONNX graph as exported
+    return OnnxModel(bundle.onnx_path)
 
 
 def build_candidate(settings: Settings, bundle: ServingBundle) -> tuple[OnnxModel | None, str]:

@@ -13,7 +13,7 @@ DATA_DIR ?= $(or $(FRAUDLENS_DATA_DIR),data)
 FIXTURE_DATA_DIR ?= build/fixture-data
 export FRAUDLENS_DATA_DIR := $(DATA_DIR)
 
-.PHONY: help install fmt lint typecheck arch test test-slow check docs-check data data-fixture splits eda eval-dummy features sequences train-lr train-transformer train-gru train-lgbm compare ensemble ensemble-check student skew bundle serve image load-test replay drift retrain ab-analysis promote fixture-model release-bundle probe monitoring shap-report mlflow-ui clean bench-compare
+.PHONY: help install fmt lint typecheck arch test test-slow check docs-check data data-fixture splits eda eval-dummy features sequences train-lr train-transformer train-gru train-lgbm compare ensemble ensemble-check student skew bundle serve image load-test replay drift retrain ab-analysis promote fixture-model release-bundle probe monitoring shap-report mlflow-ui clean bench-compare bench-models profile
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-14s %s\n", $$1, $$2}'
@@ -155,8 +155,22 @@ probe: ## Cold start and p50/p99 of a deployed API from this machine (FL-22): ma
 	@test -n "$(PROBE_URL)" || { echo "set PROBE_URL, e.g. make probe PROBE_URL=https://fraudlens-api.onrender.com"; exit 2; }
 	$(RUN) python scripts/probe.py --url $(PROBE_URL) --requests $(PROBE_REQUESTS)
 
-bench-compare: ## Compare registered LightGBM, served ONNX and temporary int8 on late validation
-	$(RUN) python scripts/bench_compare.py
+bench-models: ## Compare registered LightGBM, served ONNX and temporary int8 on late validation -> reports/serving_comparison.json
+	$(RUN) python scripts/bench_models.py
+
+BENCH_MODES ?= v1 v2
+BENCH_V2 ?= all
+BENCH_STEPS ?= 25 50 100 200 300 400
+BENCH_SECONDS ?= 20
+BENCH_FLAGS ?=
+bench-compare: ## v1 vs v2 (FL-24): start the API per mode, same Locust steps, offline metrics on late validation -> docs/perf/bench-compare.md
+	$(RUN) python scripts/bench_compare.py --modes $(BENCH_MODES) --v2 $(BENCH_V2) --rps $(BENCH_STEPS) --seconds $(BENCH_SECONDS) --data-dir $(DATA_DIR) --bundle-dir $(or $(FRAUDLENS_BUNDLE_DIR),bundle) $(BENCH_FLAGS)
+
+PROFILE_RPS ?= 50
+PROFILE_SECONDS ?= 30
+PROFILE_FLAGS ?=
+profile: ## py-spy flamegraph of /v1/score under PROFILE_RPS of load (FL-24) -> docs/perf/v1.svg, docs/perf/v1-hotspots.md
+	$(RUN) python scripts/profile_api.py --rps $(PROFILE_RPS) --seconds $(PROFILE_SECONDS) --data-dir $(DATA_DIR) --bundle-dir $(or $(FRAUDLENS_BUNDLE_DIR),bundle) $(PROFILE_FLAGS)
 
 LOAD_HOST ?= http://127.0.0.1:$(PORT)
 LOAD_STEPS ?= 25 50 100 200 300 400

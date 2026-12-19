@@ -148,9 +148,25 @@ See `reports/bundle.md` for surrogate fidelity and the measured policy rates.
 
 The target is **50 ms p99**. The [recorded load test](docs/perf/v1-load.md) exceeded
 that target even at 25 requests/s. Nightly checks now fail on request errors, p99 over
-50 ms or throughput below 90% of target. Run `make bench-compare` to compare LightGBM,
+50 ms or throughput below 90% of target. Run `make bench-models` to compare LightGBM,
 the calibrated ONNX student and temporary int8 inference on the same validation rows.
 The result in `reports/serving_comparison.json` excludes Redis and HTTP.
+
+### v1 vs v2
+
+`FRAUDLENS_OPTIMIZATIONS` switches serving optimizations on by name (comma separated);
+empty is v1 exactly, and `/ready` lists the ones in use. `make bench-compare` starts a
+fresh Redis and one API worker per mode, runs the same Locust steps against each, scores
+late validation offline with the model each mode serves and writes one table to
+[docs/perf/bench-compare.md](docs/perf/bench-compare.md): p50/p99, the highest rate with
+p99 within 50 ms, model size, PR-AUC and recall at 1% FPR. `make profile` records a
+py-spy flamegraph of `/v1/score` under load (`docs/perf/v1.svg`) and its top hotspots.
+
+```bash
+make bench-compare                                 # v1 and v2 with every optimization
+make bench-compare BENCH_MODES=v1                  # the baseline alone
+make bench-compare BENCH_V2=onnx_opt BENCH_SECONDS=30
+```
 
 ## Live demo on Render
 
