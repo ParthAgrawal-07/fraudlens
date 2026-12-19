@@ -166,6 +166,9 @@ py-spy flamegraph of `/v1/score` under load (`docs/perf/v1.svg`) and its top hot
 |---|---|---|
 | `onnx_opt` | the offline-optimized graph and tuned ONNX Runtime session (`FRAUDLENS_ONNX_THREADS`) | FL-25, [ADR-0020](docs/adr/0020-onnx-optimization-and-int8.md) |
 | `int8` | the dynamically quantized INT8 copy, only if it kept PR-AUC within one point | FL-25 |
+| `microbatch` | batches concurrent model calls (`FRAUDLENS_BATCH_*`); off in v2, it measured no gain | FL-26, [ADR-0021](docs/adr/0021-micro-batching.md) |
+
+v2 is `onnx_opt,int8` (`make bench-compare` uses it unless `BENCH_V2` says otherwise).
 
 `make optimize-onnx` writes both copies to `bundle/optimized/` with their verdict
 (`reports/quantization.md`); run it after every `make bundle` or `make promote`. The API

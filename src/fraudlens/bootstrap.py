@@ -16,6 +16,7 @@ from fraudlens.adapters.redis_features import RedisOnlineFeatureEngine
 from fraudlens.adapters.redis_score_log import RedisScoreLog
 from fraudlens.adapters.system_clock import SystemClock
 from fraudlens.config import Settings
+from fraudlens.core.batching import MicroBatcher
 from fraudlens.core.demo import demo_transactions
 from fraudlens.core.features import FeatureConfig, FeatureStoreUnavailableError
 from fraudlens.core.optimized import OptimizedModels
@@ -131,6 +132,21 @@ def build_student_model(settings: Settings, bundle: ServingBundle) -> TensorMode
     """
     if not settings.optimizations:
         return OnnxModel(bundle.onnx_path)  # v1: the exported graph, default session
+    model = _optimized_onnx(settings, bundle)
+    if settings.uses("microbatch"):
+        return MicroBatcher(
+            model,
+            max_wait_ms=settings.batch_wait_ms,
+            max_batch=settings.batch_max_rows,
+            max_queue=settings.batch_queue,
+            timeout_s=settings.batch_timeout_seconds,
+        )
+    return model
+
+
+def _optimized_onnx(settings: Settings, bundle: ServingBundle) -> OnnxModel:
+    if not settings.uses("onnx_opt") and not settings.uses("int8"):
+        return OnnxModel(bundle.onnx_path)  # microbatch alone batches the exported graph
     optimized = OptimizedModels.load(bundle)
     path = bundle.onnx_path
     if settings.uses("int8"):
