@@ -19,6 +19,9 @@ follow [Semantic Versioning](https://semver.org/). Each story is a GitHub issue 
   intervals, Brier, calibration error and policy rates. Distillation options for the
   student's recall gap (logit matching, fraud and top-rank weights, width) and
   `make student-sweep` to compare them (FL-74, ADR-0025).
+- An analyst dashboard at `/dashboard` with risk trends, transaction search and cases;
+  resolving a case as fraud or legitimate records the label (analyst feedback). The score
+  log keeps entity keys and top reasons (FL-75, ADR-0026).
 
 ## [1.0.0] - unreleased
 

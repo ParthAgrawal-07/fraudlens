@@ -23,6 +23,8 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from prometheus_client import CONTENT_TYPE_LATEST, CollectorRegistry, generate_latest, multiprocess
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from fraudlens.api.dashboard import dashboard_page
+from fraudlens.api.investigation import add_investigation_routes
 from fraudlens.api.landing import landing_page
 from fraudlens.api.metrics import ApiMetrics
 from fraudlens.api.middleware import BodyLimitMiddleware, RequestContextMiddleware
@@ -40,6 +42,7 @@ from fraudlens.api.score_buffer import ScoreBuffer
 from fraudlens.api.security import AccessDeniedError, Guard
 from fraudlens.core.access import AccessPolicy, Permission, Principal
 from fraudlens.core.batching import BatchTimeoutError
+from fraudlens.core.cases import CaseExistsError, CaseStateError, CaseStore, UnknownCaseError
 from fraudlens.core.features import (
     FeatureStoreUnavailableError,
     OutOfOrderEventError,
@@ -98,6 +101,7 @@ def create_app(
     access: AccessPolicy | None = None,
     max_body_bytes: int = MAX_BODY_BYTES,
     audit: AuditLog | None = None,
+    cases: CaseStore | None = None,
 ) -> FastAPI:
     """The API. ``access`` (FL-72) sets authentication, roles and rate limits; None, as in
     most tests, is open access with no limit. ``audit`` (FL-73) records labels and refused
@@ -232,6 +236,13 @@ def create_app(
 
     _add_ops_routes(app, guard, metrics)
     _add_audit_route(app, guard, audit)
+    add_investigation_routes(app, guard, cases, audit_record)
+
+    @app.get("/dashboard", include_in_schema=False, response_class=HTMLResponse)
+    def dashboard() -> HTMLResponse:
+        """The analyst dashboard (FL-75); its data needs an analyst key when auth is on."""
+        return HTMLResponse(dashboard_page(needs_key=guard.policy.required))
+
     return app
 
 
@@ -332,6 +343,9 @@ def _add_problem_handlers(app: FastAPI) -> None:
         (FeatureStoreUnavailableError, 503, "feature-store-unavailable", "Service unavailable"),
         (InvalidPredictionError, 503, "invalid-prediction", "Scoring unavailable"),
         (BatchTimeoutError, 503, "model-busy", "Service unavailable"),
+        (CaseExistsError, 409, "case-exists", "Case already open"),
+        (CaseStateError, 409, "case-state", "Case change not allowed"),
+        (UnknownCaseError, 404, "unknown-case", "Unknown case"),
     ]
     for error_type, status, slug, title in domain:
         app.add_exception_handler(error_type, _domain_handler(status, slug, title, request_id))

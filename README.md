@@ -148,6 +148,7 @@ the real-data numbers are still to be filled.
 | [0023](docs/adr/0023-api-keys-roles-and-rate-limits.md) | API keys with roles, and per-client rate limits |
 | [0024](docs/adr/0024-redis-resilience-audit-and-retention.md) | Redis failover, circuit breaking, an audit trail and retention |
 | [0025](docs/adr/0025-fresh-data-evaluation-and-student-recall.md) | Fresh-data evaluation and the student's recall gap |
+| [0026](docs/adr/0026-analyst-cases-and-feedback.md) | Analyst investigation: search, trends, cases and feedback |
 
 ## Testing strategy
 
@@ -366,6 +367,16 @@ Without a valid key the API answers 401; with a key whose role lacks the permiss
 minute with bursts of 60 (`FRAUDLENS_RATE_LIMIT_PER_MINUTE`, `FRAUDLENS_RATE_LIMIT_BURST`;
 0 turns the limit off), then gets 429 with `Retry-After`. Repeated invalid keys from one
 address also get 429. Bodies over 64 KiB get 413.
+
+### Analyst dashboard
+
+Open `/dashboard` for the risk trend, transaction search (by transaction, user, device,
+decision and minimum risk) and cases ([ADR 0026](docs/adr/0026-analyst-cases-and-feedback.md)).
+An analyst opens a case on a scored payment, assigns it, adds notes and resolves it.
+Resolving as fraud or legitimate records the payment's label, so the verdict feeds the
+online fraud rates like a chargeback. The same actions are API routes:
+`GET /v1/transactions`, `GET /v1/trends`, `POST /v1/cases`, `GET /v1/cases` and
+`PATCH /v1/cases/{id}`.
 
 ### Redis failover, audit trail and retention
 

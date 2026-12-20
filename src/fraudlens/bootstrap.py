@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 
 from fraudlens.adapters.onnx_model import OnnxModel, tuned_options
 from fraudlens.adapters.redis_audit_log import RedisAuditLog
+from fraudlens.adapters.redis_cases import RedisCaseStore
 from fraudlens.adapters.redis_connection import connect
 from fraudlens.adapters.redis_features import RedisOnlineFeatureEngine
 from fraudlens.adapters.redis_score_log import RedisScoreLog
@@ -83,6 +84,20 @@ def build_online_features(
         prefix=prefix or settings.redis_prefix,
         history=history,
         breaker=breaker,
+    )
+
+
+def build_case_store(settings: Settings) -> RedisCaseStore:
+    """FL-75: analysts' cases, next to the online features; closed cases expire with the
+    audit retention."""
+    return RedisCaseStore(
+        connect(
+            settings.redis_url,
+            socket_timeout=settings.redis_timeout_seconds,
+            retries=settings.redis_retries,
+        ),
+        settings.redis_prefix,
+        retention_days=settings.audit_retention_days,
     )
 
 
@@ -247,6 +262,7 @@ def build_app(settings: Settings | None = None) -> FastAPI:
         access=build_access_policy(resolved),
         max_body_bytes=resolved.max_body_bytes,
         audit=build_audit_log(resolved),
+        cases=build_case_store(resolved),
     )
 
 

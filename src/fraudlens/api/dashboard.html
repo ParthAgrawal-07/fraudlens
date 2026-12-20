@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FraudLens · Investigations</title>
+<style>__STYLE__</style>
+</head>
+<body>
+<header>
+  <div class="wrap line">
+    <h1>FraudLens <span>Investigations</span></h1>
+    <nav aria-label="Pages"><a href="/">Score a payment</a><a href="/docs">API docs</a></nav>
+  </div>
+</header>
+<main class="wrap">
+  <div id="key-field" class="panel" __KEY_HIDDEN__>
+    <label for="api-key">Analyst API key</label>
+    <input id="api-key" type="password" autocomplete="off" spellcheck="false" placeholder="flk_..." aria-describedby="key-note">
+    <p id="key-note" class="small">Needs the analyst or admin role. It stays in this tab only.</p>
+  </div>
+  <p id="error" class="error" role="alert" hidden></p>
+
+  <section class="panel" aria-labelledby="trends-title">
+    <div class="line">
+      <h2 id="trends-title">Risk trend</h2>
+      <label class="inline">Window
+        <select id="hours"><option value="6">6 hours</option><option value="24" selected>24 hours</option><option value="168">7 days</option></select>
+      </label>
+    </div>
+    <div id="totals" class="totals" aria-live="polite"></div>
+    <svg id="chart" role="img" aria-labelledby="chart-desc" viewBox="0 0 720 160" preserveAspectRatio="none"></svg>
+    <p id="chart-desc" class="small">Reviews and blocks per period, newest on the right.</p>
+  </section>
+
+  <section class="panel" aria-labelledby="search-title">
+    <h2 id="search-title">Search transactions</h2>
+    <form id="search" class="filters">
+      <label>Transaction ID<input id="f-txn" type="number" min="0" inputmode="numeric"></label>
+      <label>User key<input id="f-user" maxlength="256"></label>
+      <label>Device key<input id="f-device" maxlength="256"></label>
+      <label>Decision<select id="f-decision"><option value="">Any</option><option>approve</option><option>review</option><option>block</option></select></label>
+      <label>Minimum risk<input id="f-min" type="number" min="0" max="1" step="0.01" value="0"></label>
+      <button type="submit">Search</button>
+    </form>
+    <div class="table"><table>
+      <caption class="sr-only">Matching transactions, newest first</caption>
+      <thead><tr><th>Time</th><th>Transaction</th><th>User</th><th>Amount</th><th>Risk</th><th>Decision</th><th>Top reasons</th><th></th></tr></thead>
+      <tbody id="results"><tr><td colspan="8" class="small">Search to list scored transactions.</td></tr></tbody>
+    </table></div>
+  </section>
+
+  <section class="panel" aria-labelledby="cases-title">
+    <div class="line">
+      <h2 id="cases-title">Cases</h2>
+      <label class="inline">Status
+        <select id="case-status"><option value="">All</option><option value="open" selected>Open</option><option value="investigating">Investigating</option><option value="closed">Closed</option></select>
+      </label>
+    </div>
+    <div class="table"><table>
+      <caption class="sr-only">Cases, newest first</caption>
+      <thead><tr><th>Case</th><th>Transaction</th><th>Risk</th><th>Status</th><th>Assignee</th><th>Opened</th><th></th></tr></thead>
+      <tbody id="cases"></tbody>
+    </table></div>
+    <div id="detail" class="detail" hidden>
+      <h3 id="detail-title"></h3>
+      <ul id="notes"></ul>
+      <form id="case-form">
+        <label>Note<textarea id="c-note" maxlength="2000" rows="2"></textarea></label>
+        <label>Assign to<input id="c-assignee" maxlength="64"></label>
+        <div class="actions">
+          <button type="submit" data-action="save">Save note</button>
+          <button type="button" data-resolve="fraud" class="danger">Confirm fraud</button>
+          <button type="button" data-resolve="legitimate">Mark legitimate</button>
+          <button type="button" data-resolve="inconclusive" class="quiet">Close, inconclusive</button>
+        </div>
+        <p class="small">Confirming fraud or legitimate records the transaction's label, which later scores use.</p>
+      </form>
+    </div>
+  </section>
+  <p id="status" class="sr-only" role="status" aria-atomic="true"></p>
+</main>
+<script>__SCRIPT__</script>
+</body>
+</html>

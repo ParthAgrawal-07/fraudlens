@@ -1,0 +1,42 @@
+# ADR 0026 · Analyst investigation: search, trends, cases and feedback
+
+## Context
+
+The demo page scores one payment at a time. An analyst has no way to find the payments
+the model flagged, see whether risk is rising, keep a file on a suspicious payment, or
+feed a confirmed outcome back. The review rated the investigation workflow 5/10.
+
+## Decision
+
+- **Read the score log.** Each score-log entry now also keeps the entity keys (user,
+  device, merchant, address, product) and the names of the top three reasons.
+  `GET /v1/transactions` filters the newest entries (up to 50,000) by transaction, user,
+  device, decision, minimum probability and time; `GET /v1/trends` counts decisions and
+  averages risk per time bucket.
+- **Cases** live in Redis next to the features: one per transaction while it is not
+  closed (`SET NX`), with an assignee, notes and a resolution. `POST /v1/cases`,
+  `GET /v1/cases`, `GET /v1/cases/{id}`, `PATCH /v1/cases/{id}`. A closed case is final;
+  closed cases expire with the audit retention.
+- **Feedback is a label.** Resolving a case as fraud or legitimate records the
+  transaction's label at that moment, through the same path as a chargeback: the first
+  label wins and it becomes visible to later scores after the label delay (ADR 0022). It
+  needs the `label` permission as well as `investigate`. Every case change and its label
+  go to the audit trail with the analyst's key id.
+- **`/dashboard`**, one page in the same style as the demo, with the risk trend, search,
+  the case list and a case panel. Its data needs an analyst key when authentication is on.
+
+## Alternatives
+
+- **A separate analyst app and database** (Postgres, full-text search) scales to many
+  analysts and long histories. Here the score log is already capped and the API already
+  holds the keys and roles; a separate app would duplicate both.
+- **Letting an analyst's verdict override an earlier chargeback** would make the label
+  depend on who answered last. Keeping "first label wins" means features never change
+  their past, which the skew tests rely on.
+
+## Consequences
+
+Search sees only what the score log still holds (30 days, at most 50,000 entries, by
+default), and scans it in the API process, which is fine at demo scale and is the first
+thing to move to a real index at production volume. A score log turned off
+(`FRAUDLENS_SCORE_LOG_MAXLEN=0`) turns off search and trends.
