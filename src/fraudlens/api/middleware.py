@@ -24,6 +24,13 @@ HEADER = "x-request-id"
 #: A client's request id is kept only when it is short and plain, so it is safe to log.
 VALID_ID = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 
+#: FL-72: sent with every response.
+SECURITY_HEADERS: list[tuple[bytes, bytes]] = [
+    (b"x-content-type-options", b"nosniff"),
+    (b"x-frame-options", b"DENY"),
+    (b"referrer-policy", b"no-referrer"),
+]
+
 log = logging.getLogger("fraudlens.api.access")
 errors = logging.getLogger("fraudlens.api")
 
@@ -61,6 +68,7 @@ class RequestContextMiddleware:
                 response_started = True
                 headers = list(message.get("headers", []))
                 headers.append((HEADER.encode(), request_id.encode()))
+                headers.extend(SECURITY_HEADERS)
                 message = {**message, "headers": headers}
             await send(message)
 
@@ -124,3 +132,84 @@ async def _internal_error(send: Send, request_id: str, path: str) -> None:
         }
     )
     await send({"type": "http.response.body", "body": body})
+
+
+class BodyLimitMiddleware:
+    """FL-72: refuse request bodies over ``max_bytes`` with a 413 problem.
+
+    The declared Content-Length is checked first; a body without one (chunked) is read up
+    to the limit and replayed to the app, so an oversized upload never reaches parsing.
+    """
+
+    def __init__(self, app: ASGIApp, max_bytes: int) -> None:
+        self.app = app
+        self.max_bytes = max_bytes
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or scope.get("method") in {"GET", "HEAD", "OPTIONS"}:
+            await self.app(scope, receive, send)
+            return
+        declared = _content_length(scope)
+        if declared is not None and declared > self.max_bytes:
+            await self._too_large(scope, send)
+            return
+        chunks: list[bytes] = []
+        size = 0
+        more = True
+        while more:
+            message = await receive()
+            if message["type"] != "http.request":
+                break
+            chunk = message.get("body", b"")
+            size += len(chunk)
+            if size > self.max_bytes:
+                await self._too_large(scope, send)
+                return
+            chunks.append(chunk)
+            more = bool(message.get("more_body", False))
+        body = b"".join(chunks)
+        sent = False
+
+        async def replay() -> Message:
+            nonlocal sent
+            if not sent:
+                sent = True
+                return {"type": "http.request", "body": body, "more_body": False}
+            return await receive()
+
+        await self.app(scope, replay, send)
+
+    async def _too_large(self, scope: Scope, send: Send) -> None:
+        state = scope.get("state", {})
+        payload = {
+            "type": "/problems/payload-too-large",
+            "title": "Payload Too Large",
+            "status": 413,
+            "detail": f"The body must be at most {self.max_bytes} bytes.",
+            "instance": scope.get("path", ""),
+        }
+        if state.get("request_id"):
+            payload["request_id"] = state["request_id"]
+        body = json.dumps(payload).encode()
+        await send(
+            {
+                "type": "http.response.start",
+                "status": 413,
+                "headers": [
+                    (b"content-type", MEDIA_TYPE.encode()),
+                    (b"content-length", str(len(body)).encode()),
+                    (b"connection", b"close"),
+                ],
+            }
+        )
+        await send({"type": "http.response.body", "body": body})
+
+
+def _content_length(scope: Scope) -> int | None:
+    for name, value in scope.get("headers", []):
+        if name == b"content-length":
+            try:
+                return int(bytes(value))
+            except ValueError:
+                return None
+    return None

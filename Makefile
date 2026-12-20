@@ -13,7 +13,7 @@ DATA_DIR ?= $(or $(FRAUDLENS_DATA_DIR),data)
 FIXTURE_DATA_DIR ?= build/fixture-data
 export FRAUDLENS_DATA_DIR := $(DATA_DIR)
 
-.PHONY: help install fmt lint typecheck arch test test-slow check docs-check data data-fixture splits eda eval-dummy features sequences train-lr train-transformer train-gru train-lgbm compare ensemble ensemble-check student skew bundle serve image load-test replay drift retrain ab-analysis promote fixture-model release-bundle probe monitoring shap-report mlflow-ui clean bench-compare bench-models profile optimize-onnx bench-features bench-epoch
+.PHONY: help api-key install fmt lint typecheck arch test test-slow check docs-check data data-fixture splits eda eval-dummy features sequences train-lr train-transformer train-gru train-lgbm compare ensemble ensemble-check student skew bundle serve image load-test replay drift retrain ab-analysis promote fixture-model release-bundle probe monitoring shap-report mlflow-ui clean bench-compare bench-models profile optimize-onnx bench-features bench-epoch
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-14s %s\n", $$1, $$2}'
@@ -187,7 +187,10 @@ profile: ## py-spy flamegraph of /v1/score under PROFILE_RPS of load (FL-24) -> 
 LOAD_HOST ?= http://127.0.0.1:$(PORT)
 LOAD_STEPS ?= 25 50 100 200 300 400
 LOAD_SECONDS ?= 30
-load-test: ## Step the load on a running API (LOAD_HOST) through LOAD_STEPS requests/second -> docs/perf/v1-load.md
+api-key: ## Make an API key: make api-key KEY_ID=payments ROLE=scorer (prints the key and its FRAUDLENS_API_KEYS entry)
+	$(RUN) python -m fraudlens.api.keys --id $(KEY_ID) --role $(ROLE)
+
+load-test: ## Step the load on a running API (LOAD_HOST, rate limit off: FRAUDLENS_RATE_LIMIT_PER_MINUTE=0) through LOAD_STEPS requests/second -> docs/perf/v1-load.md
 	$(RUN) python scripts/load_test.py --host $(LOAD_HOST) --rps $(LOAD_STEPS) --seconds $(LOAD_SECONDS) --data-dir $(DATA_DIR)
 
 REPLAY_ROWS ?=

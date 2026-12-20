@@ -3,6 +3,14 @@
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions
 follow [Semantic Versioning](https://semver.org/). Each story is a GitHub issue (FL-n).
 
+## [Unreleased]
+
+### Review hardening
+- API keys with roles (`scorer`, `labeller`, `analyst`, `monitor`, `admin`), stored as
+  SHA-256 hashes, enforced with `FRAUDLENS_AUTH_REQUIRED=true`; per-key or per-address
+  token-bucket rate limits with 429 and `Retry-After`; a lockout for repeated invalid
+  keys; 413 for bodies over 64 KiB; security headers; `make api-key` (FL-72, ADR-0023).
+
 ## [1.0.0] - unreleased
 
 The first complete release: training, serving, monitoring and the launch material.

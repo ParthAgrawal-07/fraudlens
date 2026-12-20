@@ -14,7 +14,9 @@ _PAGE = (
 )
 
 
-def landing_page(model_version: str | None, *, seeded: bool = False) -> str:
+def landing_page(
+    model_version: str | None, *, seeded: bool = False, needs_key: bool = False
+) -> str:
     options = "".join(
         f'<option value="{escape(c.user_key)}" data-description="{escape(c.description)}" '
         f'data-product="{escape(c.product_key)}" data-merchant="{escape(c.merchant_key)}">'
@@ -26,4 +28,5 @@ def landing_page(model_version: str | None, *, seeded: bool = False) -> str:
         _PAGE.replace("__OPTIONS__", options)
         .replace("__SEED__", message)
         .replace("__MODEL__", escape(model_version or "loading"))
+        .replace("__KEY_HIDDEN__", "" if needs_key else "hidden")
     )

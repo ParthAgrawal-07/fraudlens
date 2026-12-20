@@ -69,6 +69,19 @@ class Settings(BaseSettings):
     batch_max_rows: int = Field(default=32, ge=1)
     batch_queue: int = Field(default=256, ge=1)
     batch_timeout_seconds: float = Field(default=2.0, gt=0)
+    # FL-72 (ADR-0023): API keys and rate limits. api_keys holds id:role:sha256 entries
+    # (comma separated), hashes only: `make api-key` prints a new key and its entry. With
+    # auth_required off every caller is anonymous, as in local development.
+    auth_required: bool = False
+    api_keys: str = ""
+    rate_limit_per_minute: float = Field(default=600.0, ge=0)  # per key or address; 0 = off
+    rate_limit_burst: int = Field(default=60, ge=1)
+    auth_failures_per_minute: float = Field(default=20.0, gt=0)
+    # Read the client address from X-Forwarded-For: only behind a proxy that sets it.
+    trust_proxy_headers: bool = False
+    # Serve /metrics without a key even when auth_required is on.
+    public_metrics: bool = False
+    max_body_bytes: int = Field(default=64 * 1024, ge=1024)
 
     @field_validator("optimizations", mode="before")
     @classmethod

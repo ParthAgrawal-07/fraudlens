@@ -24,6 +24,11 @@ services:
     environment:
       FRAUDLENS_REDIS_URL: redis://redis:6379/0
       FRAUDLENS_LOG_LEVEL: ${FRAUDLENS_LOG_LEVEL:-INFO}
+      # FL-72: off here so make load-test can drive one address past 10 requests/s.
+      # Set FRAUDLENS_AUTH_REQUIRED=true and FRAUDLENS_API_KEYS to try authentication.
+      FRAUDLENS_RATE_LIMIT_PER_MINUTE: ${FRAUDLENS_RATE_LIMIT_PER_MINUTE:-0}
+      FRAUDLENS_AUTH_REQUIRED: ${FRAUDLENS_AUTH_REQUIRED:-false}
+      FRAUDLENS_API_KEYS: ${FRAUDLENS_API_KEYS:-}
     ports:
       - "8000:8000"
     depends_on:
