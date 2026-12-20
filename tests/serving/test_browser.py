@@ -158,7 +158,8 @@ def test_demo_asks_for_a_key_when_auth_is_on(browser: Any, secured_url: str) -> 
     page.fill("#api-key", KEY)
     page.click("#submit")
     sync_api.expect(page.locator("#risk")).to_have_text(re.compile(r"%$"))
-    assert "Bearer $FRAUDLENS_API_KEY" in page.locator("#curl").inner_text()
+    curl = page.locator("#curl").text_content() or ""  # inside a closed <details>
+    assert "Bearer $FRAUDLENS_API_KEY" in curl
     page.close()
 
 
