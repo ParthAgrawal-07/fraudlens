@@ -17,7 +17,7 @@ none of them, as a real decision rule would.
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -281,6 +281,62 @@ def _bins(y: NDArray[np.int8], s: FloatArray, n_bins: int) -> tuple[CalibrationB
                 )
             )
     return tuple(bins)
+
+
+def expected_calibration_error(y_true: ArrayLike, scores: ArrayLike, n_bins: int = 10) -> float:
+    """FL-74: the count-weighted mean gap between score and fraud rate over the reliability
+    bins (equal-width over [0, 1]). 0 is perfectly calibrated."""
+    y, s = labelled_scores(y_true, scores)
+    _require_probabilities(s)
+    bins = _bins(y, s, n_bins)
+    total = sum(b.count for b in bins)
+    return float(sum(b.count * abs(b.mean_score - b.fraud_rate) for b in bins) / total)
+
+
+@dataclass(frozen=True)
+class Interval:
+    """A point estimate with a percentile bootstrap interval."""
+
+    value: float
+    low: float
+    high: float
+    resamples: int
+
+
+def bootstrap_interval(
+    y_true: ArrayLike,
+    scores: ArrayLike,
+    metric: Callable[[NDArray[np.int8], FloatArray], float],
+    *,
+    resamples: int = 1000,
+    level: float = 0.95,
+    seed: int = 42,
+) -> Interval:
+    """FL-74: ``metric`` with a stratified percentile bootstrap interval.
+
+    Frauds and legitimate rows are resampled separately, so every resample keeps the
+    observed fraud count (a resample with no fraud has no PR-AUC). With few frauds the
+    interval is wide; that width is the point of reporting it.
+    """
+    y, s = labelled_scores(y_true, scores)
+    if not 0 < level < 1 or resamples < 1:
+        raise ValueError("level must be in (0, 1) and resamples at least 1")
+    positives, negatives = np.flatnonzero(y == 1), np.flatnonzero(y == 0)
+    if not len(positives) or not len(negatives):
+        raise ValueError("bootstrap needs both frauds and legitimate rows")
+    rng = np.random.default_rng(seed)
+    values = np.empty(resamples)
+    for i in range(resamples):
+        rows = np.concatenate(
+            [
+                rng.choice(positives, len(positives), replace=True),
+                rng.choice(negatives, len(negatives), replace=True),
+            ]
+        )
+        values[i] = metric(y[rows], s[rows])
+    tail = (1 - level) / 2
+    low, high = np.quantile(values, [tail, 1 - tail])
+    return Interval(float(metric(y, s)), float(low), float(high), resamples)
 
 
 def _require_probabilities(s: FloatArray) -> None:

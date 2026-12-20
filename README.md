@@ -147,6 +147,7 @@ the real-data numbers are still to be filled.
 | [0022](docs/adr/0022-label-confirmation.md) | Respect late confirmations when scoring historical payments |
 | [0023](docs/adr/0023-api-keys-roles-and-rate-limits.md) | API keys with roles, and per-client rate limits |
 | [0024](docs/adr/0024-redis-resilience-audit-and-retention.md) | Redis failover, circuit breaking, an audit trail and retention |
+| [0025](docs/adr/0025-fresh-data-evaluation-and-student-recall.md) | Fresh-data evaluation and the student's recall gap |
 
 ## Testing strategy
 
@@ -407,6 +408,22 @@ make bench-compare                                 # v1 and v2 with every optimi
 make bench-compare BENCH_MODES=v1                  # the baseline alone
 make bench-compare BENCH_V2=onnx_opt BENCH_SECONDS=30
 ```
+
+## Fresh-data evaluation and student variants
+
+The student trails the ensemble by 8 points of recall at 1% FPR. Two tools address it
+([ADR 0025](docs/adr/0025-fresh-data-evaluation-and-student-recall.md)):
+
+```bash
+make student-sweep SWEEP_EPOCHS=10 DEVICE=cuda   # variants -> reports/student_sweep.md
+make student STUDENT_FLAGS="--soft logit --top-weight 4"   # retrain the chosen variant
+make eval-fresh FRESH=data/fresh.parquet WARMUP_DAYS=7     # unseen rows through serving
+make eval-fresh FRESH=live                                 # the API's scores vs its labels
+```
+
+`make eval-fresh` reports PR-AUC and recall at 1% FPR with bootstrap intervals, the
+Brier score, calibration error and the block and review rates against the policy's
+promise. The sweep compares on late validation, so confirm its pick on fresh data.
 
 ## Live demo on Render
 

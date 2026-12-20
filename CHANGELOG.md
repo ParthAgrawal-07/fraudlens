@@ -14,6 +14,11 @@ follow [Semantic Versioning](https://semver.org/). Each story is a GitHub issue 
   store, detection of a wiped store with demo re-seeding, an audit trail of labels and
   refused requests at `GET /v1/audit`, and age-based retention for the audit trail and
   score log (FL-73, ADR-0024).
+- `make eval-fresh`: the served model on unseen labelled rows (replayed through the
+  serving stack) or on live scores joined with their audited labels, with bootstrap
+  intervals, Brier, calibration error and policy rates. Distillation options for the
+  student's recall gap (logit matching, fraud and top-rank weights, width) and
+  `make student-sweep` to compare them (FL-74, ADR-0025).
 
 ## [1.0.0] - unreleased
 

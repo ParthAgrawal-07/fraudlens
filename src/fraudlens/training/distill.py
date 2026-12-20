@@ -89,7 +89,7 @@ REPORT_FILE = "distillation.md"
 OPSET = 18
 EVAL_BATCH = 2048
 
-SoftLoss = Literal["kl", "mse"]
+SoftLoss = Literal["kl", "mse", "logit"]
 
 
 @dataclass(frozen=True)
@@ -98,6 +98,12 @@ class DistillConfig:
     alpha: float = 0.5  # weight of the hard-label BCE; 1 - alpha goes to the soft loss
     temperature: float = 2.0
     soft: SoftLoss = "kl"
+    # FL-74: where the student loses recall. fraud_weight multiplies the hard loss of
+    # fraud rows; top_weight multiplies the soft loss of the rows the teacher ranks in its
+    # top top_share (the region that decides recall at 1% FPR). 1.0 and 1.0 are FL-16.
+    fraud_weight: float = 1.0
+    top_weight: float = 1.0
+    top_share: float = 0.05
     epochs: int = 10
     batch_size: int = 512
     lr: float = 2e-3
@@ -107,6 +113,7 @@ class DistillConfig:
     parity_rows: int = 1000
     parity_tol: float = 1e-4
     latency_samples: int = 200
+    time_teacher: bool = True  # FL-74: the sweep skips timing the (unchanged) teacher
 
     def __post_init__(self) -> None:
         if not 0.0 <= self.alpha <= 1.0:
@@ -115,9 +122,13 @@ class DistillConfig:
         if self.temperature <= 0:
             msg = f"temperature must be positive, got {self.temperature}"
             raise ValueError(msg)
-        if self.soft not in ("kl", "mse"):
-            msg = f"soft must be 'kl' or 'mse', got {self.soft!r}"
+        if self.soft not in ("kl", "mse", "logit"):
+            msg = f"soft must be 'kl', 'mse' or 'logit', got {self.soft!r}"
             raise ValueError(msg)
+        if self.fraud_weight <= 0 or self.top_weight <= 0:
+            raise ValueError("fraud_weight and top_weight must be positive")
+        if not 0 < self.top_share < 1:
+            raise ValueError("top_share must be in (0, 1)")
 
 
 @dataclass(frozen=True)
@@ -140,7 +151,15 @@ class DistillOutcome:
 # --- the loss ---------------------------------------------------------------------------
 
 
-def distillation_loss(alpha: float, temperature: float, soft: SoftLoss = "kl") -> LossFn:
+def distillation_loss(
+    alpha: float,
+    temperature: float,
+    soft: SoftLoss = "kl",
+    *,
+    fraud_weight: float = 1.0,
+    top_weight: float = 1.0,
+    top_threshold: float | None = None,
+) -> LossFn:
     """``alpha * BCE(student, label) + (1 - alpha) * soft(student, teacher)``.
 
     ``target`` is ``(B, 2)``: the 0/1 label and the teacher's calibrated probability.
@@ -149,6 +168,13 @@ def distillation_loss(alpha: float, temperature: float, soft: SoftLoss = "kl") -
       term is the BCE between them times ``T**2`` (Hinton et al. 2015). For two classes
       this equals the KL divergence up to a constant that does not depend on the student.
     * ``mse``: the squared difference between the student's and the teacher's probability.
+    * ``logit`` (FL-74): the squared difference between the student's logit and the
+      teacher's, scaled by ``1 / T**2`` (Ba and Caruana 2014). Probabilities near 0 all
+      look alike to ``mse``; logits keep the teacher's ranking among them.
+
+    FL-74 row weights: fraud rows weigh ``fraud_weight`` in the hard term, and rows whose
+    teacher probability is at least ``top_threshold`` weigh ``top_weight`` in the soft term.
+    Each term is divided by its mean weight, so the weights move emphasis, not scale.
     """
 
     def loss(logits: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
@@ -156,15 +182,24 @@ def distillation_loss(alpha: float, temperature: float, soft: SoftLoss = "kl") -
             msg = f"target must be (B, 2) for logits (B,), got {tuple(target.shape)}"
             raise ValueError(msg)
         label, teacher = target[:, 0], target[:, 1]
-        hard = functional.binary_cross_entropy_with_logits(logits, label)
+        hard_w = torch.where(label > 0.5, fraud_weight, 1.0).to(logits.dtype)
+        hard_rows = functional.binary_cross_entropy_with_logits(logits, label, reduction="none")
+        hard = (hard_rows * hard_w).sum() / hard_w.sum()
+        p = teacher.clamp(1e-6, 1 - 1e-6)
         if soft == "kl":
-            p = teacher.clamp(1e-6, 1 - 1e-6)
             soft_target = torch.sigmoid(torch.logit(p) / temperature)
-            soft_term = functional.binary_cross_entropy_with_logits(
-                logits / temperature, soft_target
+            soft_rows = functional.binary_cross_entropy_with_logits(
+                logits / temperature, soft_target, reduction="none"
             ) * (temperature**2)
+        elif soft == "logit":
+            soft_rows = (logits - torch.logit(p)) ** 2 / (temperature**2)
         else:
-            soft_term = functional.mse_loss(torch.sigmoid(logits), teacher)
+            soft_rows = (torch.sigmoid(logits) - teacher) ** 2
+        if top_threshold is None:
+            soft_term = soft_rows.mean()
+        else:
+            soft_w = torch.where(teacher >= top_threshold, top_weight, 1.0).to(logits.dtype)
+            soft_term = (soft_rows * soft_w).sum() / soft_w.sum()
         return alpha * hard + (1 - alpha) * soft_term
 
     return loss
@@ -332,8 +367,14 @@ def teacher_latency(
 
 
 def run(  # noqa: PLR0915 - one recipe, read top to bottom
-    settings: Settings, config: DistillConfig | None = None, *, use_mlflow: bool = True
+    settings: Settings,
+    config: DistillConfig | None = None,
+    *,
+    use_mlflow: bool = True,
+    onnx_dir: Path | None = None,
 ) -> DistillOutcome:
+    """Distil, export and report. ``onnx_dir`` (default: the checkpoint folder) is where
+    ``student.onnx`` goes; the FL-74 sweep gives each variant its own."""
     config = config or DistillConfig()
     layout = DataLayout(settings.data_dir)
     store = SequenceStore.open(layout)
@@ -371,9 +412,21 @@ def run(  # noqa: PLR0915 - one recipe, read top to bottom
         patience=config.patience,
         device=config.device,
     )
+    top_threshold = (
+        float(np.quantile(datasets["train"].teacher, 1 - config.top_share))
+        if config.top_weight != 1.0
+        else None
+    )
     trainer = Trainer(
         model,
-        distillation_loss(config.alpha, config.temperature, config.soft),
+        distillation_loss(
+            config.alpha,
+            config.temperature,
+            config.soft,
+            fraud_weight=config.fraud_weight,
+            top_weight=config.top_weight,
+            top_threshold=top_threshold,
+        ),
         trainer_config,
         target_key="target",
     )
@@ -392,7 +445,7 @@ def run(  # noqa: PLR0915 - one recipe, read top to bottom
     student_result = evaluate_scores(late_frame, student_scores, settings)
 
     # --- ONNX: export, check, parity -----------------------------------------------------
-    onnx_path = settings.checkpoint_dir / ONNX_FILE
+    onnx_path = (onnx_dir or settings.checkpoint_dir) / ONNX_FILE
     example = datasets["train"].__getitems__(list(range(min(4, len(datasets["train"])))))
     export_onnx(model, example, onnx_path)
     runtime = OnnxModel(onnx_path)
@@ -418,7 +471,11 @@ def run(  # noqa: PLR0915 - one recipe, read top to bottom
         }
     full_rows = [int(late_rows[i]) for i in indices]
     full_val = SequenceDataset(store, "val")
-    latency["teacher"] = teacher_latency(settings, spec, val, full_val, full_rows)
+    latency["teacher"] = (
+        teacher_latency(settings, spec, val, full_val, full_rows)
+        if config.time_teacher
+        else Latency("teacher", 0, math.nan, math.nan)
+    )
 
     data_version = read_version(layout.version_file)
     onnx_late = np.concatenate([runtime.predict_tensors(to_numpy(batch)) for batch in late_loader])
@@ -512,6 +569,9 @@ def _log(
             "alpha": config.alpha,
             "temperature": config.temperature,
             "soft_loss": config.soft,
+            "fraud_weight": config.fraud_weight,
+            "top_weight": config.top_weight,
+            "top_share": config.top_share,
             "epochs": config.epochs,
             "batch_size": config.batch_size,
             "lr": config.lr,
@@ -615,18 +675,26 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--lr", type=float, default=defaults.lr)
     parser.add_argument("--alpha", type=float, default=defaults.alpha)
     parser.add_argument("--temperature", type=float, default=defaults.temperature)
-    parser.add_argument("--soft", choices=("kl", "mse"), default=defaults.soft)
+    parser.add_argument("--soft", choices=("kl", "mse", "logit"), default=defaults.soft)
+    parser.add_argument("--fraud-weight", type=float, default=defaults.fraud_weight)
+    parser.add_argument("--top-weight", type=float, default=defaults.top_weight)
+    parser.add_argument("--top-share", type=float, default=defaults.top_share)
     parser.add_argument("--history", type=int, default=defaults.student.history)
+    parser.add_argument("--d-model", type=int, default=defaults.student.d_model)
+    parser.add_argument("--hidden", type=int, default=defaults.student.hidden)
     parser.add_argument("--seed", type=int, default=defaults.seed)
     parser.add_argument("--device", default=defaults.device)
     parser.add_argument("--latency-samples", type=int, default=defaults.latency_samples)
     parser.add_argument("--no-mlflow", action="store_true")
     args = parser.parse_args(argv)
     config = DistillConfig(
-        student=StudentConfig(history=args.history),
+        student=StudentConfig(history=args.history, d_model=args.d_model, hidden=args.hidden),
         alpha=args.alpha,
         temperature=args.temperature,
         soft=args.soft,
+        fraud_weight=args.fraud_weight,
+        top_weight=args.top_weight,
+        top_share=args.top_share,
         epochs=args.epochs,
         batch_size=args.batch_size,
         lr=args.lr,

@@ -13,7 +13,7 @@ DATA_DIR ?= $(or $(FRAUDLENS_DATA_DIR),data)
 FIXTURE_DATA_DIR ?= build/fixture-data
 export FRAUDLENS_DATA_DIR := $(DATA_DIR)
 
-.PHONY: help api-key install fmt lint typecheck arch test test-slow check docs-check data data-fixture splits eda eval-dummy features sequences train-lr train-transformer train-gru train-lgbm compare ensemble ensemble-check student skew bundle serve image load-test replay drift retrain ab-analysis promote fixture-model release-bundle probe monitoring shap-report mlflow-ui clean bench-compare bench-models profile optimize-onnx bench-features bench-epoch
+.PHONY: help api-key student-sweep eval-fresh install fmt lint typecheck arch test test-slow check docs-check data data-fixture splits eda eval-dummy features sequences train-lr train-transformer train-gru train-lgbm compare ensemble ensemble-check student skew bundle serve image load-test replay drift retrain ab-analysis promote fixture-model release-bundle probe monitoring shap-report mlflow-ui clean bench-compare bench-models profile optimize-onnx bench-features bench-epoch
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-14s %s\n", $$1, $$2}'
@@ -113,6 +113,16 @@ STUDENT_EPOCHS ?= 10
 STUDENT_FLAGS ?=
 student: ## Distil the ensemble into a small ONNX model (run make ensemble first) -> reports/distillation.md
 	$(RUN) python -m fraudlens.training.distill --epochs $(STUDENT_EPOCHS) --device $(DEVICE) $(STUDENT_FLAGS)
+
+SWEEP_EPOCHS ?= $(STUDENT_EPOCHS)
+student-sweep: ## Distil student variants (soft loss, fraud/top weights, width) and compare recall -> reports/student_sweep.md (FL-74)
+	$(RUN) python -m fraudlens.training.student_sweep --epochs $(SWEEP_EPOCHS) --device $(DEVICE) $(SWEEP_FLAGS)
+
+FRESH ?=
+WARMUP_DAYS ?= 7
+eval-fresh: ## Score fresh labelled rows (FRESH=path) through the serving stack, or the live API's labelled scores (FRESH=live) -> reports/fresh_evaluation.md (FL-74)
+	@test -n "$(FRESH)" || { echo "set FRESH=path/to/labelled.parquet or FRESH=live"; exit 2; }
+	$(RUN) python -m fraudlens.training.fresh_eval $(if $(filter live,$(FRESH)),--live,--input $(FRESH) --warmup-days $(WARMUP_DAYS))
 
 SKEW_ROWS ?= 5000
 skew: ## Replay the first SKEW_ROWS silver rows through Redis (FRAUDLENS_REDIS_URL) and compare with offline features -> reports/skew.md
