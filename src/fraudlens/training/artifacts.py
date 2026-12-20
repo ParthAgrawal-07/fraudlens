@@ -69,11 +69,20 @@ def cached_features(
         "data": read_version(layout.version_file),
         "config": feature_settings(config),
         "specs": repr(FEATURE_SPECS),
-        "format": 1,
+        "format": 2,  # exact prior for unseen entities, pending labels excluded
     }
     if info.is_file() and path.is_file():
-        meta = json.loads(info.read_text(encoding="utf-8"))
-        if meta["source"] == source and meta["digest"] == file_sha256(path):
+        # An interrupted write can leave a truncated manifest. This cache is
+        # disposable, so rebuild from silver if its integrity cannot be verified.
+        try:
+            meta = json.loads(info.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            meta = None
+        if (
+            isinstance(meta, dict)
+            and meta.get("source") == source
+            and meta.get("digest") == file_sha256(path)
+        ):
             return pl.read_parquet(path)
     if isinstance(silver, pl.LazyFrame):
         silver = silver.select(required_columns(FEATURE_SPECS)).collect()

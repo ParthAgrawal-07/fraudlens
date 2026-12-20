@@ -742,5 +742,7 @@ class RedisOnlineFeatureEngine:
             return None
         prior = f_all / n_all
         n, f = mine
+        if n == 0:
+            return prior
         m = self._config.prior_strength
         return (f + m * prior) / (n + m)
