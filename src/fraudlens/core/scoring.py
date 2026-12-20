@@ -26,7 +26,7 @@ from __future__ import annotations
 import logging
 import math
 import time
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -113,6 +113,9 @@ class ScoringService:
             raise ValueError(msg)
         self.bundle = bundle
         self.demo_seeded = False
+        #: FL-73: called when the feature store reports it lost its data (see ready()).
+        self.on_store_reset: Callable[[], None] | None = None
+        self.store_resets = 0
         #: FL-24: the v2 serving optimizations this service was built with (empty is v1).
         self.optimizations = optimizations
         self._numeric = tuple(dict.fromkeys(("amount", *bundle.raw_numeric)))
@@ -151,8 +154,24 @@ class ScoringService:
         return self.bundle.label
 
     def ready(self) -> bool:
-        """The model is loaded (it is, once constructed) and the feature store answers."""
-        return self.engine.ping()
+        """The model is loaded (it is, once constructed) and the feature store answers.
+
+        FL-73: when the store can tell that it lost its data since the last check (an
+        in-memory Redis restarted, a failover to an empty replica), this counts the reset
+        and runs ``on_store_reset`` (the demo re-seeds its customers).
+        """
+        if not self.engine.ping():
+            return False
+        check: Callable[[], bool] | None = getattr(self.engine, "check_reset", None)
+        if check is not None and check():
+            self.store_resets += 1
+            log.warning("the feature store lost its data; online features restart empty")
+            if self.on_store_reset is not None:
+                try:
+                    self.on_store_reset()
+                except Exception:
+                    log.exception("recovery after a feature store reset failed")
+        return True
 
     def close(self) -> None:
         """Stop any batch workers owned by this service."""

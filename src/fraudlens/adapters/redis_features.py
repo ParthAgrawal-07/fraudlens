@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import json
 import math
+import uuid
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -42,6 +43,8 @@ from typing import Any, cast
 from redis import Redis
 from redis.exceptions import RedisError
 
+from fraudlens.adapters.redis_connection import connect
+from fraudlens.core.breaker import CircuitBreaker
 from fraudlens.core.features.definitions import (
     FEATURE_SPECS,
     Aggregation,
@@ -247,15 +250,27 @@ class _Hist:
 
 
 def _reachable[**P, R](method: Callable[P, R]) -> Callable[P, R]:
-    """Turn "Redis cannot be reached" into the core's :class:`FeatureStoreUnavailableError`."""
+    """Turn "Redis cannot be reached" into the core's :class:`FeatureStoreUnavailableError`.
+
+    With a circuit breaker (FL-73), an open circuit fails at once without calling Redis.
+    """
 
     @wraps(method)
     def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
+        breaker: CircuitBreaker | None = getattr(args[0], "breaker", None)
+        if breaker is not None and not breaker.allow():
+            msg = "the feature store circuit is open after repeated failures"
+            raise FeatureStoreUnavailableError(msg)
         try:
-            return method(*args, **kwargs)
+            result = method(*args, **kwargs)
         except RedisError as error:
+            if breaker is not None:
+                breaker.failure()
             msg = f"Redis operation failed ({type(error).__name__})"
             raise FeatureStoreUnavailableError(msg) from error
+        if breaker is not None:
+            breaker.success()
+        return result
 
     return wrapper
 
@@ -281,6 +296,7 @@ class RedisOnlineFeatureEngine:
         sequence_entity: str = "user_key",
         state_ttl: timedelta = timedelta(days=400),
         label_window: timedelta = timedelta(days=120),
+        breaker: CircuitBreaker | None = None,
     ) -> None:
         feature_names(tuple(specs))  # rejects duplicate names
         if history < 1:
@@ -290,6 +306,9 @@ class RedisOnlineFeatureEngine:
             msg = "the Redis client must be created with decode_responses=True"
             raise ValueError(msg)
         self._client = client
+        #: FL-73: opens after repeated Redis failures so requests fail fast.
+        self.breaker = breaker
+        self._epoch: str | None = None
         self._specs = tuple(specs)
         self._config = config or FeatureConfig()
         self._prefix = prefix.rstrip(":")
@@ -308,16 +327,17 @@ class RedisOnlineFeatureEngine:
 
     @classmethod
     def from_url(
-        cls, url: str, *, socket_timeout: float | None = None, **kwargs: Any
+        cls,
+        url: str,
+        *,
+        socket_timeout: float | None = None,
+        retries: int = 2,
+        **kwargs: Any,
     ) -> RedisOnlineFeatureEngine:
-        """Connect to ``url``. ``socket_timeout`` (seconds) bounds every call, so a stuck
-        Redis fails fast instead of holding a request (serving sets it)."""
-        client = Redis.from_url(
-            url,
-            decode_responses=True,
-            socket_timeout=socket_timeout,
-            socket_connect_timeout=socket_timeout,
-        )
+        """Connect to ``url`` (``redis://``, ``rediss://`` or ``redis+sentinel://``, see
+        :func:`~fraudlens.adapters.redis_connection.connect`). ``socket_timeout`` (seconds)
+        bounds every call, so a stuck Redis fails fast instead of holding a request."""
+        client = connect(url, socket_timeout=socket_timeout, retries=retries)
         return cls(client, **kwargs)
 
     # ------------------------------------------------------------------ protocol
@@ -601,11 +621,40 @@ class RedisOnlineFeatureEngine:
         return bool(self._client.exists(self._key("txn", transaction_id)))
 
     def ping(self) -> bool:
-        """Whether Redis answers (used by the API's readiness check)."""
+        """Whether Redis answers (used by the API's readiness check).
+
+        Bypasses the circuit breaker, and a success closes it: readiness probes are how an
+        open circuit learns that Redis is back.
+        """
         try:
-            return bool(self._client.ping())
+            answered = bool(self._client.ping())
         except RedisError:
             return False
+        if answered and self.breaker is not None:
+            self.breaker.success()
+        return answered
+
+    def check_reset(self) -> bool:
+        """FL-73: True once when the store lost its data since the last check.
+
+        An epoch marker is written under the prefix on first use. If it is later missing
+        (a restart of an in-memory Redis, a failover to an empty replica, a flush), the
+        online state was wiped: features restart from nothing, and the caller can re-seed.
+        """
+        key = self._key("epoch")
+        try:
+            current = cast("str | None", self._client.get(key))
+            if current is not None and current == self._epoch:
+                return False
+            if current is None:
+                fresh = uuid.uuid4().hex
+                self._client.set(key, fresh, nx=True)
+                current = cast("str | None", self._client.get(key)) or fresh
+            was_known = self._epoch is not None
+            self._epoch = current
+        except RedisError:
+            return False
+        return was_known
 
     def flush(self) -> int:
         """Delete every key under this engine's prefix; returns how many were deleted."""

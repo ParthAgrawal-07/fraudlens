@@ -76,6 +76,25 @@ class ApiMetrics:
             ["outcome"],
             registry=self.registry,
         )
+        # FL-72/73: refused requests, audit entries that could not be stored, and
+        # feature store resets (an in-memory Redis lost its data).
+        self.denied = Counter(
+            "fraudlens_access_denied",
+            "Requests refused by the access policy, by problem type.",
+            ["reason"],
+            registry=self.registry,
+        )
+        self.audit_failures = Counter(
+            "fraudlens_audit_failures",
+            "Audit entries that could not be stored.",
+            registry=self.registry,
+        )
+        self.store_resets = Gauge(
+            "fraudlens_feature_store_resets",
+            "Times the feature store was found wiped since this process started.",
+            multiprocess_mode="max",
+            registry=self.registry,
+        )
         self.model_info = Gauge(
             "fraudlens_model_info",
             "The model being served (value is always 1).",

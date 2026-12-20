@@ -16,3 +16,19 @@ class ScoreLog(Protocol):
     def recent(self, count: int) -> Sequence[Mapping[str, Any]]:
         """The latest ``count`` entries, oldest first."""
         ...
+
+
+class AuditLog(Protocol):
+    """FL-73: an append-only record of who changed what (labels, cases, access refusals).
+
+    Entries are JSON-safe mappings with at least ``action`` and ``actor``; the adapter adds
+    the time it stored them as ``at``. Old entries are dropped after the retention period.
+    """
+
+    def record(self, entry: Mapping[str, Any]) -> None:
+        """Append one entry."""
+        ...
+
+    def recent(self, count: int) -> Sequence[Mapping[str, Any]]:
+        """The latest ``count`` entries, newest first."""
+        ...

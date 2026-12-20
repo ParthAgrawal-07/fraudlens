@@ -35,6 +35,10 @@ class AccessDeniedError(Exception):
         title: str,
         detail: str,
         headers: dict[str, str] | None = None,
+        *,
+        audited: bool = False,
+        actor: str | None = None,
+        client: str | None = None,
     ) -> None:
         super().__init__(detail)
         self.status = status
@@ -42,6 +46,10 @@ class AccessDeniedError(Exception):
         self.title = title
         self.detail = detail
         self.headers = headers
+        # FL-73: refusals worth a trail (a wrong key, a role overreach, a lockout).
+        self.audited = audited
+        self.actor = actor
+        self.client = client
 
 
 class Guard:
@@ -82,6 +90,9 @@ class Guard:
                     "Forbidden",
                     f"The key {principal.key_id!r} ({principal.role.value}) may not "
                     f"{permission.value}.",
+                    audited=True,
+                    actor=principal.key_id,
+                    client=self.client(request),
                 )
             bucket = f"key:{principal.key_id}" if principal.authenticated else None
             self._spend(bucket or f"ip:{self.client(request)}")
@@ -105,6 +116,7 @@ class Guard:
             return ANONYMOUS
         address = self.client(request)
         if self.failures.blocked(address):
+            # Not audited: each invalid key before the lockout already was.
             raise _too_many(
                 "too-many-failed-keys", 60.0, "Too many requests with invalid keys; wait."
             )
@@ -127,6 +139,8 @@ class Guard:
                 "Unauthorized",
                 "The API key is not valid.",
                 {"WWW-Authenticate": 'Bearer realm="fraudlens", error="invalid_token"'},
+                audited=True,
+                client=address,
             )
         return principal
 

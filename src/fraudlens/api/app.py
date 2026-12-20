@@ -17,7 +17,7 @@ from collections.abc import AsyncIterator, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from typing import Any
 
-from fastapi import Depends, FastAPI, Request, Response
+from fastapi import Depends, FastAPI, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse
 from prometheus_client import CONTENT_TYPE_LATEST, CollectorRegistry, generate_latest, multiprocess
@@ -28,6 +28,7 @@ from fraudlens.api.metrics import ApiMetrics
 from fraudlens.api.middleware import BodyLimitMiddleware, RequestContextMiddleware
 from fraudlens.api.problems import problem
 from fraudlens.api.schemas import (
+    AuditOut,
     HealthOut,
     LabelIn,
     LabelOut,
@@ -44,6 +45,7 @@ from fraudlens.core.features import (
     OutOfOrderEventError,
     UnknownTransactionError,
 )
+from fraudlens.core.ports import AuditLog
 from fraudlens.core.scoring import (
     DuplicateTransactionError,
     InvalidPredictionError,
@@ -95,11 +97,22 @@ def create_app(
     title: str = "FraudLens",
     access: AccessPolicy | None = None,
     max_body_bytes: int = MAX_BODY_BYTES,
+    audit: AuditLog | None = None,
 ) -> FastAPI:
     """The API. ``access`` (FL-72) sets authentication, roles and rate limits; None, as in
-    most tests, is open access with no limit."""
+    most tests, is open access with no limit. ``audit`` (FL-73) records labels and refused
+    requests."""
     metrics = ApiMetrics()
     guard = Guard(access or AccessPolicy(rate_per_minute=0))
+
+    def audit_record(entry: dict[str, Any]) -> None:
+        if audit is None:
+            return
+        try:
+            audit.record(entry)
+        except Exception:  # the request already succeeded or failed on its own
+            metrics.audit_failures.inc()
+            log.exception("audit entry not stored", extra={"action": entry.get("action")})
 
     app = FastAPI(
         title=title,
@@ -110,6 +123,7 @@ def create_app(
     app.state.service = None
     app.state.metrics = metrics
     app.state.guard = guard
+    app.state.audit_record = audit_record
     app.add_middleware(BodyLimitMiddleware, max_bytes=max_body_bytes)
     app.add_middleware(RequestContextMiddleware, metrics=metrics)
     _add_problem_handlers(app)
@@ -176,6 +190,17 @@ def create_app(
             body.transaction_id, body.is_fraud, labelled_at=body.labelled_at
         )
         metrics.labels.labels("recorded" if recorded else "already_labelled").inc()
+        audit_record(
+            {
+                "action": "label",
+                "actor": principal.key_id,
+                "request_id": request.state.request_id,
+                "transaction_id": body.transaction_id,
+                "is_fraud": body.is_fraud,
+                "labelled_at": body.labelled_at.isoformat(),
+                "recorded": recorded,
+            }
+        )
         log.info(
             "label",
             extra={
@@ -205,6 +230,12 @@ def create_app(
             )
         )
 
+    _add_ops_routes(app, guard, metrics)
+    _add_audit_route(app, guard, audit)
+    return app
+
+
+def _add_ops_routes(app: FastAPI, guard: Guard, metrics: ApiMetrics) -> None:
     @app.get("/health", response_model=HealthOut)
     def health() -> HealthOut:
         """Liveness: the process answers. Says nothing about the model or Redis."""
@@ -215,6 +246,8 @@ def create_app(
         """Readiness: the model is loaded and Redis answers."""
         service: ScoringService | None = request.app.state.service
         redis = service is not None and service.ready()
+        if service is not None:
+            metrics.store_resets.set(service.store_resets)
         body = ReadyOut(
             status="ready" if redis else "not ready",
             model=service is not None,
@@ -232,7 +265,21 @@ def create_app(
             multiprocess.MultiProcessCollector(registry)  # type: ignore[no-untyped-call]
         return Response(generate_latest(registry), media_type=CONTENT_TYPE_LATEST)
 
-    return app
+
+def _add_audit_route(app: FastAPI, guard: Guard, audit: AuditLog | None) -> None:
+    @app.get("/v1/audit", response_model=AuditOut, responses={403: {"description": "Admin only."}})
+    def audit_trail(
+        limit: int = Query(default=100, ge=1, le=1000),
+        action: str | None = Query(default=None, max_length=32),
+        _: Principal = Depends(guard.require(Permission.AUDIT)),  # noqa: B008
+    ) -> AuditOut:
+        """The newest audit entries (labels, access refusals), newest first (FL-73)."""
+        if audit is None:
+            return AuditOut(enabled=False, entries=[])
+        entries = audit.recent(limit if action is None else 1000)
+        if action is not None:
+            entries = [e for e in entries if e.get("action") == action][:limit]
+        return AuditOut(enabled=True, entries=[dict(e) for e in entries])
 
 
 def _service(request: Request) -> ScoringService:
@@ -291,6 +338,20 @@ def _add_problem_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(AccessDeniedError)
     async def denied(request: Request, error: AccessDeniedError) -> Response:
+        metrics = request.app.state.metrics
+        metrics.denied.labels(error.slug).inc()
+        if error.audited:
+            request.app.state.audit_record(
+                {
+                    "action": "access_denied",
+                    "actor": error.actor,
+                    "reason": error.slug,
+                    "status": error.status,
+                    "client": error.client,
+                    "path": request.url.path,
+                    "request_id": request_id(request),
+                }
+            )
         return problem(
             error.status,
             error.title,

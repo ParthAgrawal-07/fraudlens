@@ -10,6 +10,10 @@ follow [Semantic Versioning](https://semver.org/). Each story is a GitHub issue 
   SHA-256 hashes, enforced with `FRAUDLENS_AUTH_REQUIRED=true`; per-key or per-address
   token-bucket rate limits with 429 and `Retry-After`; a lockout for repeated invalid
   keys; 413 for bodies over 64 KiB; security headers; `make api-key` (FL-72, ADR-0023).
+- Redis Sentinel URLs, retries on connection loss, a circuit breaker on the feature
+  store, detection of a wiped store with demo re-seeding, an audit trail of labels and
+  refused requests at `GET /v1/audit`, and age-based retention for the audit trail and
+  score log (FL-73, ADR-0024).
 
 ## [1.0.0] - unreleased
 
