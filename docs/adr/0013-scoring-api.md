@@ -87,8 +87,8 @@ to explain a score fast, and measures the latency.
   other order, and the second gets 409 out-of-order without being recorded. Callers
   should send `event_time` or keep one card's requests in sequence (the load test gives
   each simulated client its own cards for this reason).
-- `labelled_at` on a label is logged but does not change when the label counts: as in
-  training, a label counts from `event time + label_delay` (ADR-0012).
+- [ADR 0022](0022-label-confirmation.md) supersedes the original logging-only treatment
+  of `labelled_at`. Late confirmations now postpone visibility beyond the training delay.
 - On the shared 4-CPU test machine, p99 stays under 50 ms up to 100 requests/s on one
   worker and 300 requests/s on two (docs/perf/v1-load.md). These are fixture figures;
   the real-data bundle has to be load-tested again.

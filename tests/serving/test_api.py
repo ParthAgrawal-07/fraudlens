@@ -127,6 +127,9 @@ async def test_an_older_transaction_for_the_user_is_a_conflict(
     ("change", "where"),
     [
         ({"amount": -1}, "amount"),
+        ({"amount": 1e250}, None),
+        ({"card1": 10**350}, None),
+        ({"card1\n": 100}, None),
         ({"amount": "12"}, None),
         ({"transaction_id": "7"}, "transaction_id"),
         ({"transaction_id": 1.5}, "transaction_id"),

@@ -64,6 +64,8 @@ def demo_transactions(now: datetime) -> list[dict[str, Any]]:
                     "event_time": now - timedelta(hours=hours),
                     "user_key": customer.user_key,
                     "product_key": customer.product_key,
+                    "product_cd": customer.product_key,
+                    "p_email_domain": customer.merchant_key,
                     "merchant_key": customer.merchant_key,
                 }
             )

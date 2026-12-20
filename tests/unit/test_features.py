@@ -120,3 +120,33 @@ def test_input_errors() -> None:
         compute_features(_frame().drop("amount"))
     with pytest.raises(ValueError, match="unique"):
         compute_features(pl.concat([_frame(), _frame()]))
+
+
+def test_unseen_product_uses_exact_prior_with_or_without_future_rows() -> None:
+    # Only the five labels at t=0 have matured when W first appears.
+    config = FeatureConfig(label_delay=timedelta(hours=6), prior_strength=3.0)
+    frame = pl.DataFrame(
+        {
+            "transaction_id": range(17),
+            "event_time": [T0] * 5
+            + [T0 + timedelta(minutes=10)] * 10
+            + [T0 + timedelta(minutes=370), T0 + timedelta(minutes=380)],
+            "product_key": [None] * 15 + ["W", None],
+            "is_fraud": [1] + [0] * 16,
+        }
+    )
+    for rows in (16, 17):
+        out = compute_features(frame.head(rows), [spec_by_name("product_fraud_rate")], config)
+        assert out["product_fraud_rate"][15] == 1 / 5
+
+
+def test_pending_labels_are_excluded_from_entity_and_global_counts() -> None:
+    config = FeatureConfig(label_delay=timedelta(0), prior_strength=3.0)
+    frame = _frame().with_columns(
+        is_fraud=pl.Series([None, 1, None, None, None, None], dtype=pl.Int8)
+    )
+    out = compute_features(frame, FEATURE_SPECS, config)
+    assert out["device_fraud_rate"][1] is None
+    assert out["device_fraud_rate"][3] == 1.0  # win has only the global prior
+    assert out["device_fraud_rate"][4] == 1.0  # ios has one confirmed fraud
+    assert out["product_fraud_rate"][3] == 1.0

@@ -1,3 +1,4 @@
+import json
 import shutil
 from datetime import timedelta
 from pathlib import Path
@@ -123,3 +124,21 @@ def test_rerunning_features_writes_byte_identical_files(settings: Settings) -> N
     features.run(settings, FeatureConfig(), use_mlflow=False)
     second = {s: file_sha256(features.features_path(layout, s)) for s in ("train", "val", "test")}
     assert first == second
+
+
+@pytest.mark.parametrize("broken", ['{"source":', "null", "{}", "old"])
+def test_timeline_cache_recovers_from_incomplete_or_old_metadata(
+    settings: Settings, broken: str
+) -> None:
+    layout = DataLayout(settings.data_dir)
+    config = FeatureConfig()
+    first = features.build_feature_tables(layout, config)
+    path = layout.gold_dir / "timeline_features.json"
+    meta = json.loads(path.read_text(encoding="utf-8"))
+    if broken == "old":
+        meta["source"]["format"] = 1
+        broken = json.dumps(meta)
+    path.write_text(broken, encoding="utf-8")
+    rebuilt = features.build_feature_tables(layout, config)
+    assert first["val"].equals(rebuilt["val"])
+    assert json.loads(path.read_text(encoding="utf-8"))["source"]["format"] == 2

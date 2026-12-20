@@ -139,7 +139,9 @@ def _history(spec: FeatureSpec, base: pl.LazyFrame) -> pl.LazyFrame:
 def _known_labels(base: pl.LazyFrame, by: str | None, delay: timedelta) -> pl.LazyFrame:
     """Cumulative label counts per (entity) at each time a new batch of labels arrives."""
     keys = [by] if by else []
-    labelled = base.filter(pl.col(by).is_not_null()) if by else base
+    labelled = base.filter(pl.col(LABEL).is_not_null())
+    if by:
+        labelled = labelled.filter(pl.col(by).is_not_null())
     batches = (
         labelled.with_columns((pl.col(EVENT_TIME) + delay).alias(_AVAILABLE_AT))
         .group_by([*keys, _AVAILABLE_AT])
@@ -177,7 +179,10 @@ def _target_rate(spec: FeatureSpec, base: pl.LazyFrame, config: FeatureConfig) -
     rows = rows.join(overall.select("_row", prior), on="_row", how="left", maintain_order="left")
     entity = _as_of(rows, _known_labels(base, spec.entity, config.label_delay), spec.entity)
     m = config.prior_strength
-    rate = (pl.col("_f").fill_null(0.0) + m * pl.col("_prior")) / (pl.col("_n").fill_null(0.0) + m)
+    # An unseen entity has exactly the prior. Multiplying then dividing by m can
+    # change its last bit depending on the vectorized execution of the full frame.
+    smoothed = (pl.col("_f") + m * pl.col("_prior")) / (pl.col("_n") + m)
+    rate = pl.when(pl.col("_n").is_null()).then(pl.col("_prior")).otherwise(smoothed)
     return entity.sort("_row").select(_null_entity(spec, rate))
 
 

@@ -17,7 +17,7 @@ Keys, all under ``prefix`` (``e`` is an entity column, ``v`` its value):
   split is what keeps transactions at the same instant from seeing each other.
 * ``seen:e:v:source`` hash of each source value's first-seen time, for "is new" flags.
 * ``rate:e:v`` hash of known label counts, plus sorted sets of recent labels and frauds
-  scored by when they become known (``event time + label_delay``). ``rate:all`` and
+  scored by the later of confirmation and ``event time + label_delay``. ``rate:all`` and
   ``pending:all`` hold the same for the overall fraud rate used as the prior.
 * ``txn:id`` hash with the event time and entity values a later label needs.
 * ``recent:e:v`` sorted set of the entity's last ``history`` transactions (event and
@@ -40,9 +40,7 @@ from functools import wraps
 from typing import Any, cast
 
 from redis import Redis
-from redis.exceptions import ConnectionError as RedisConnectionError
 from redis.exceptions import RedisError
-from redis.exceptions import TimeoutError as RedisTimeoutError
 
 from fraudlens.core.features.definitions import (
     FEATURE_SPECS,
@@ -255,8 +253,8 @@ def _reachable[**P, R](method: Callable[P, R]) -> Callable[P, R]:
     def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
         try:
             return method(*args, **kwargs)
-        except (RedisConnectionError, RedisTimeoutError) as error:
-            msg = f"Redis is unavailable: {error}"
+        except RedisError as error:
+            msg = f"Redis operation failed ({type(error).__name__})"
             raise FeatureStoreUnavailableError(msg) from error
 
     return wrapper
@@ -532,8 +530,10 @@ class RedisOnlineFeatureEngine:
         return keys, args
 
     @_reachable
-    def observe_label(self, transaction_id: int, is_fraud: bool) -> bool:
-        """Record a confirmed label; it counts from ``event time + label_delay`` on.
+    def observe_label(
+        self, transaction_id: int, is_fraud: bool, *, labelled_at: datetime | None = None
+    ) -> bool:
+        """Record a label with both the training delay and any later confirmation time.
 
         Returns False when the transaction already had a label (the second one is ignored).
         Raises :class:`UnknownTransactionError` (a ``KeyError``) for a transaction that was
@@ -552,6 +552,8 @@ class RedisOnlineFeatureEngine:
         for group in groups:
             keys.extend(self._key(kind, *group) for kind in ("rate", "pending", "positive"))
         available = int(record["t"]) + self._delay_us
+        if labelled_at is not None:
+            available = max(available, to_micros(labelled_at))
         floor = int(record["t"]) - 30 * 86400 * _US
         recorded = self._label_script(
             keys=keys, args=[int(is_fraud), available, self._state_ttl_ms, floor]
@@ -740,5 +742,7 @@ class RedisOnlineFeatureEngine:
             return None
         prior = f_all / n_all
         n, f = mine
+        if n == 0:
+            return prior
         m = self._config.prior_strength
         return (f + m * prior) / (n + m)

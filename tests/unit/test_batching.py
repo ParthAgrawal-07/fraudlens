@@ -171,3 +171,20 @@ def test_inputs_with_mismatched_rows_and_bad_settings_are_rejected() -> None:
         batcher.predict_tensors(_inputs(1))
     with pytest.raises(ValueError, match="max_batch"):
         MicroBatcher(EchoModel(), max_batch=0)
+
+
+def test_batch_limit_with_uneven_and_oversized_calls() -> None:
+    model = EchoModel(delay=0.01)
+    batcher = MicroBatcher(model, max_batch=4, max_wait_ms=20)
+    try:
+        with ThreadPoolExecutor(6) as pool:
+            calls = [
+                pool.submit(batcher.predict_tensors, _inputs(i, n))
+                for i, n in enumerate([9, 3, 3, 3, 3, 3])
+            ]
+            for i, call in enumerate(calls):
+                np.testing.assert_allclose(call.result(5), (i + np.arange(3 if i else 9)) / 1000)
+        assert max(model.batches) <= 4
+        assert sum(model.batches) == 24
+    finally:
+        batcher.close()

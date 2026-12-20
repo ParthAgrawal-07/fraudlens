@@ -39,8 +39,8 @@ class CostMatrix:
     recovered_share: float = 1.0
 
     def __post_init__(self) -> None:
-        if self.false_alarm_cost < 0:
-            msg = "false_alarm_cost must not be negative"
+        if not math.isfinite(self.false_alarm_cost) or self.false_alarm_cost < 0:
+            msg = "false_alarm_cost must be finite and non-negative"
             raise ValueError(msg)
         if not 0 <= self.recovered_share <= 1:
             msg = "recovered_share must be between 0 and 1"
@@ -102,17 +102,12 @@ class EvalResult:
         return {f"{prefix}{k}": v for k, v in values.items() if not math.isnan(v)}
 
 
-def _arrays(
-    y_true: ArrayLike, scores: ArrayLike, amounts: ArrayLike | None
-) -> tuple[NDArray[np.int8], FloatArray, FloatArray]:
+def labelled_scores(y_true: ArrayLike, scores: ArrayLike) -> tuple[NDArray[np.int8], FloatArray]:
+    """Aligned binary labels and finite scores, including uncalibrated logits."""
     y = np.asarray(y_true)
     s = np.asarray(scores, dtype=np.float64)
-    a = np.ones_like(s) if amounts is None else np.asarray(amounts, dtype=np.float64)
-    if y.ndim != 1 or s.shape != y.shape or a.shape != y.shape:
-        msg = (
-            "y_true, scores and amounts must be 1-D and the same length, "
-            f"got {y.shape}, {s.shape} and {a.shape}"
-        )
+    if y.ndim != 1 or s.shape != y.shape:
+        msg = f"y_true and scores must be 1-D and the same length, got {y.shape} and {s.shape}"
         raise ValueError(msg)
     if y.size == 0:
         msg = "cannot evaluate zero rows"
@@ -123,10 +118,29 @@ def _arrays(
     if not np.isfinite(s).all():
         msg = "scores must be finite (no NaN or inf)"
         raise ValueError(msg)
+    return y.astype(np.int8), s
+
+
+def _arrays(
+    y_true: ArrayLike, scores: ArrayLike, amounts: ArrayLike
+) -> tuple[NDArray[np.int8], FloatArray, FloatArray]:
+    y, s = labelled_scores(y_true, scores)
+    a = np.asarray(amounts, dtype=np.float64)
+    if a.shape != y.shape:
+        raise ValueError("amounts and y_true must be 1-D and the same length")
     if not np.isfinite(a).all() or (a < 0).any():
         msg = "amounts must be finite and not negative"
         raise ValueError(msg)
-    return y.astype(np.int8), s, a
+    return y, s, a
+
+
+def probability_inputs(
+    labels: ArrayLike, scores: ArrayLike, amounts: ArrayLike
+) -> tuple[NDArray[np.int8], FloatArray, FloatArray]:
+    """Validate policy and evaluation inputs before any integer conversion."""
+    y, s, a = _arrays(labels, scores, amounts)
+    _require_probabilities(s)
+    return y, s, a
 
 
 def _curve(y: NDArray[np.int8], s: FloatArray) -> tuple[FloatArray, FloatArray, FloatArray]:
@@ -141,11 +155,15 @@ def _curve(y: NDArray[np.int8], s: FloatArray) -> tuple[FloatArray, FloatArray, 
 
 def average_precision(y_true: ArrayLike, scores: ArrayLike) -> float:
     """Area under the precision-recall curve as a step sum (same definition as sklearn)."""
-    y, s, _ = _arrays(y_true, scores, None)
-    positives = int(y.sum())
+    y, s = labelled_scores(y_true, scores)
+    _, tp, fp = _curve(y, s)
+    return _average_precision(tp, fp)
+
+
+def _average_precision(tp: FloatArray, fp: FloatArray) -> float:
+    positives = tp[-1]
     if positives == 0:
         return math.nan
-    _, tp, fp = _curve(y, s)
     precision = tp / (tp + fp)
     recall = tp / positives
     return float(np.sum(np.diff(np.r_[0.0, recall]) * precision))
@@ -153,12 +171,15 @@ def average_precision(y_true: ArrayLike, scores: ArrayLike) -> float:
 
 def roc_auc(y_true: ArrayLike, scores: ArrayLike) -> float:
     """Probability a random fraud scores above a random legitimate row (ties count half)."""
-    y, s, _ = _arrays(y_true, scores, None)
-    positives = int(y.sum())
-    negatives = y.size - positives
+    y, s = labelled_scores(y_true, scores)
+    _, tp, fp = _curve(y, s)
+    return _roc_auc(tp, fp)
+
+
+def _roc_auc(tp: FloatArray, fp: FloatArray) -> float:
+    positives, negatives = tp[-1], fp[-1]
     if positives == 0 or negatives == 0:
         return math.nan
-    _, tp, fp = _curve(y, s)
     tpr = np.r_[0.0, tp / positives]
     fpr = np.r_[0.0, fp / negatives]
     return float(np.trapezoid(tpr, fpr))
@@ -170,18 +191,22 @@ def operating_point(y_true: ArrayLike, scores: ArrayLike, max_fpr: float = 0.01)
     If even the highest score would exceed ``max_fpr``, nothing is flagged: the threshold is
     just above the maximum score and recall is 0.
     """
+    y, s = labelled_scores(y_true, scores)
+    return _operating_point(*_curve(y, s), max_fpr)
+
+
+def _operating_point(
+    thresholds: FloatArray, tp: FloatArray, fp: FloatArray, max_fpr: float
+) -> OperatingPoint:
     if not 0 <= max_fpr <= 1:
         msg = "max_fpr must be between 0 and 1"
         raise ValueError(msg)
-    y, s, _ = _arrays(y_true, scores, None)
-    positives = int(y.sum())
-    negatives = y.size - positives
-    thresholds, tp, fp = _curve(y, s)
+    positives, negatives = tp[-1], fp[-1]
     fpr = fp / negatives if negatives else np.zeros_like(fp)
-    allowed = np.flatnonzero(fpr <= max_fpr + 1e-12)
+    allowed = np.flatnonzero(fpr <= max_fpr)
     if allowed.size == 0:
         return OperatingPoint(
-            threshold=float(np.nextafter(s.max(), np.inf)),
+            threshold=float(np.nextafter(thresholds[0], np.inf)),
             recall=0.0 if positives else math.nan,
             precision=math.nan,
             fpr=0.0 if negatives else math.nan,
@@ -208,6 +233,12 @@ def expected_savings(
     """Fraud amount caught (times ``recovered_share``) minus false alarms times their cost."""
     costs = costs or CostMatrix()
     y, s, a = _arrays(y_true, scores, amounts)
+    return _savings(y, s, a, threshold, costs)
+
+
+def _savings(
+    y: NDArray[np.int8], s: FloatArray, a: FloatArray, threshold: float, costs: CostMatrix
+) -> float:
     flagged = s >= threshold
     caught = float(a[flagged & (y == 1)].sum()) * costs.recovered_share
     false_alarms = int((flagged & (y == 0)).sum())
@@ -215,7 +246,7 @@ def expected_savings(
 
 
 def brier_score(y_true: ArrayLike, scores: ArrayLike) -> float:
-    y, s, _ = _arrays(y_true, scores, None)
+    y, s = labelled_scores(y_true, scores)
     _require_probabilities(s)
     return float(np.mean((s - y) ** 2))
 
@@ -224,11 +255,15 @@ def calibration_bins(
     y_true: ArrayLike, scores: ArrayLike, n_bins: int = 10
 ) -> tuple[CalibrationBin, ...]:
     """Reliability curve on equal-width bins over [0, 1]; empty bins are left out."""
+    y, s = labelled_scores(y_true, scores)
+    _require_probabilities(s)
+    return _bins(y, s, n_bins)
+
+
+def _bins(y: NDArray[np.int8], s: FloatArray, n_bins: int) -> tuple[CalibrationBin, ...]:
     if n_bins < 1:
         msg = "n_bins must be at least 1"
         raise ValueError(msg)
-    y, s, _ = _arrays(y_true, scores, None)
-    _require_probabilities(s)
     edges = np.linspace(0.0, 1.0, n_bins + 1)
     index = np.clip(np.searchsorted(edges, s, side="right") - 1, 0, n_bins - 1)
     bins: list[CalibrationBin] = []
@@ -250,7 +285,7 @@ def calibration_bins(
 
 def _require_probabilities(s: FloatArray) -> None:
     if (s < 0).any() or (s > 1).any():
-        msg = "Brier score and calibration need scores in [0, 1] (calibrated probabilities)"
+        msg = "Expected scores in [0, 1] (calibrated probabilities)"
         raise ValueError(msg)
 
 
@@ -265,15 +300,16 @@ def evaluate(
 ) -> EvalResult:
     """Every FraudLens metric for one model on one labelled set."""
     costs = costs or CostMatrix()
-    y, s, a = _arrays(y_true, scores, amounts)
-    point = operating_point(y, s, max_fpr)
+    y, s, a = probability_inputs(y_true, scores, amounts)
+    thresholds, tp, fp = _curve(y, s)
+    point = _operating_point(thresholds, tp, fp, max_fpr)
     fraud_amount = float(a[y == 1].sum())
-    savings = expected_savings(y, s, a, point.threshold, costs)
+    savings = _savings(y, s, a, point.threshold, costs)
     return EvalResult(
         n=int(y.size),
         positives=int(y.sum()),
-        pr_auc=average_precision(y, s),
-        roc_auc=roc_auc(y, s),
+        pr_auc=_average_precision(tp, fp),
+        roc_auc=_roc_auc(tp, fp),
         max_fpr=max_fpr,
         recall_at_fpr=point.recall,
         precision_at_fpr=point.precision,
@@ -282,8 +318,8 @@ def evaluate(
         expected_savings=savings,
         fraud_amount=fraud_amount,
         savings_share=savings / fraud_amount if fraud_amount > 0 else math.nan,
-        brier=brier_score(y, s),
-        calibration=calibration_bins(y, s, n_bins),
+        brier=float(np.mean((s - y) ** 2)),
+        calibration=_bins(y, s, n_bins),
     )
 
 

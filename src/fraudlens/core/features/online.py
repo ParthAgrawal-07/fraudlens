@@ -8,7 +8,7 @@ state built by earlier events. The contract that keeps training and serving cons
    is strictly before it, exactly as ``compute_features`` does offline.
 2. ``observe(event)`` is called after the event is scored, so an event never sees itself.
 3. ``observe_label`` records a confirmed label; it counts once ``label_delay`` has passed
-   after the labelled event's time.
+   after the labelled event's time and any later confirmation has passed.
 
 FL-17 adds a training-serving skew test that replays a table through an implementation and
 compares the result with ``compute_features`` on the same table.
@@ -82,7 +82,9 @@ class OnlineFeatureEngine(Protocol):
         """Add a scored event to the entity state."""
         ...
 
-    def observe_label(self, transaction_id: int, is_fraud: bool) -> bool:
+    def observe_label(
+        self, transaction_id: int, is_fraud: bool, *, labelled_at: datetime | None = None
+    ) -> bool:
         """Record the confirmed label of an observed transaction.
 
         Returns False when the transaction already had a label (the new one is ignored).

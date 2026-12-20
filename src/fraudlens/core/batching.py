@@ -27,7 +27,7 @@ import threading
 import time
 from collections.abc import Mapping, Sequence
 from concurrent.futures import Future
-from concurrent.futures import TimeoutError as FutureTimeout
+from contextlib import suppress
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -108,26 +108,45 @@ class MicroBatcher:
 
     def predict_tensors(self, inputs: TensorInputs) -> FloatArray:
         rows = _rows(inputs)
+        if rows > self.max_batch:
+            return np.concatenate(
+                [
+                    self.predict_tensors(
+                        {
+                            name: value[start : start + self.max_batch]
+                            for name, value in inputs.items()
+                        }
+                    )
+                    for start in range(0, rows, self.max_batch)
+                ]
+            )
+        # Enqueue under the close lock so a request cannot land after the stop sentinel.
+        call = None
         with self._lock:
             if self._closed:
                 raise RuntimeError("the batcher is closed")
-            busy = self._active > 0
+            if self._active:
+                call = _Call(inputs, rows)
+                try:
+                    self._queue.put_nowait(call)
+                except queue.Full:
+                    self.stats.overflow += 1
+                    call = None
+            if call is None:
+                self.stats.direct += 1
             self._active += 1
         try:
-            if not busy:
-                self._count(direct=True)
-                return self.model.predict_tensors(inputs)
-            call = _Call(inputs, rows)
-            try:
-                self._queue.put_nowait(call)
-            except queue.Full:
-                self._count(direct=True, overflow=True)
+            if call is None:
                 return self.model.predict_tensors(inputs)
             try:
                 return call.future.result(timeout=self.timeout)
-            except FutureTimeout:
+            except TimeoutError:
+                if call.future.done():
+                    # A TimeoutError raised by the model itself belongs to the caller.
+                    return call.future.result()
                 call.future.cancel()
-                self._count(timeout=True)
+                with self._lock:
+                    self.stats.timeouts += 1
                 msg = f"the model call waited more than {self.timeout:g} s"
                 raise BatchTimeoutError(msg) from None
         finally:
@@ -140,22 +159,18 @@ class MicroBatcher:
             if self._closed:
                 return
             self._closed = True
-        self._queue.put(None)
+            # The worker checks for a drained queue after every batch.
+            with suppress(queue.Full):
+                self._queue.put_nowait(None)
         self._worker.join(5)
 
     # ------------------------------------------------------------------ worker
 
-    def _count(
-        self, *, direct: bool = False, overflow: bool = False, timeout: bool = False
-    ) -> None:
-        with self._lock:
-            self.stats.direct += direct
-            self.stats.overflow += overflow
-            self.stats.timeouts += timeout
-
     def _run(self) -> None:
+        pending = None
         while True:
-            first = self._queue.get()
+            first = pending or self._queue.get()
+            pending = None
             if first is None:
                 return
             calls = [first]
@@ -175,10 +190,13 @@ class MicroBatcher:
                 if nxt is None:
                     stop = True
                     break
+                if rows + nxt.rows > self.max_batch:
+                    pending = nxt
+                    break
                 calls.append(nxt)
                 rows += nxt.rows
             self._execute(calls)
-            if stop:
+            if stop or (pending is None and self._closed and self._queue.empty()):
                 return
 
     def _execute(self, calls: list[_Call]) -> None:

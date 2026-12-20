@@ -44,6 +44,7 @@ from fraudlens.core.features import (
 )
 from fraudlens.core.scoring import (
     DuplicateTransactionError,
+    InvalidPredictionError,
     InvalidTransactionError,
     ScoringService,
 )
@@ -78,6 +79,7 @@ def _lifespan(
             if buffer:
                 buffer.close()
                 service.score_log = sink
+            service.close()
             app.state.service = None
 
     return lifespan
@@ -103,7 +105,7 @@ def create_app(service_factory: ServiceFactory, *, title: str = "FraudLens") -> 
         responses={
             409: {"description": "Already scored, or older than the user's last event."},
             422: {"description": "The transaction is not valid."},
-            503: {"description": "The feature store cannot be reached; retry."},
+            503: {"description": "Scoring temporarily unavailable. See the problem type."},
         },
     )
     def score(transaction: TransactionIn, request: Request) -> ScoreOut:
@@ -139,7 +141,9 @@ def create_app(service_factory: ServiceFactory, *, title: str = "FraudLens") -> 
         },
     )
     def label(body: LabelIn, request: Request) -> LabelOut:
-        recorded = _service(request).label(body.transaction_id, body.is_fraud)
+        recorded = _service(request).label(
+            body.transaction_id, body.is_fraud, labelled_at=body.labelled_at
+        )
         metrics.labels.labels("recorded" if recorded else "already_labelled").inc()
         log.info(
             "label",
@@ -246,6 +250,7 @@ def _add_problem_handlers(app: FastAPI) -> None:
         (OutOfOrderEventError, 409, "out-of-order", "Transaction older than the user's last"),
         (UnknownTransactionError, 404, "unknown-transaction", "Unknown transaction"),
         (FeatureStoreUnavailableError, 503, "feature-store-unavailable", "Service unavailable"),
+        (InvalidPredictionError, 503, "invalid-prediction", "Scoring unavailable"),
         (BatchTimeoutError, 503, "model-busy", "Service unavailable"),
     ]
     for error_type, status, slug, title in domain:
@@ -259,7 +264,10 @@ def _domain_handler(
         if status >= 500:
             # The cause (host, port, driver message) goes to the log, not to the client.
             log.warning("%s: %s", title, error, extra={"request_id": request_id(request)})
-            detail = "The feature store cannot be reached; retry shortly."
+            detail = {
+                "model-busy": "The scoring model is busy. Retry shortly.",
+                "invalid-prediction": "The model could not produce a valid score. Try again later.",
+            }.get(slug, "The feature store is unavailable. Retry shortly.")
         else:
             detail = str(error.args[0] if error.args else error)
         return problem(

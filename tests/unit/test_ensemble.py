@@ -389,3 +389,15 @@ def test_rolling_check_flags_an_extrapolated_signal() -> None:
     assert results[0].max_abs_z["user_txn_count_24h"] < 10
     text = ensemble_check.render(results, target_fpr=0.01)
     assert "Mean PR-AUC gain from adding the signals" in text
+
+
+def test_calibration_checks_labels_before_integer_conversion() -> None:
+    z = [-1.0, 0.0, 0.5, 1.0]
+    labels = [0, 0.75, 0, 1]
+    for fit in (fit_platt, fit_isotonic):
+        with pytest.raises(ValueError, match="0 and 1"):
+            fit(z, labels)
+    with pytest.raises(ValueError, match="0 and 1"):
+        choose_calibrator(z, labels, [1, 2, 3, 4])
+    with pytest.raises(ValueError, match="timestamp"):
+        choose_calibrator(z, [0, 0, 0, 1], [1, 2, np.nan, 4])

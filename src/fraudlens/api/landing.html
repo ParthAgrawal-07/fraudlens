@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FraudLens · Transaction scoring</title>
+<style>__STYLE__</style>
+</head>
+<body>
+<header>
+  <div class="wrap line">
+    <div class="brand">
+      <svg viewBox="0 0 36 36" width="36" height="36" aria-hidden="true">
+        <path d="M26 26l7 7" stroke="#4e4be3" stroke-width="5"/>
+        <circle cx="16" cy="16" r="13" stroke="#4e4be3" stroke-width="5"/>
+        <path d="M10 17l4 4 8-10" stroke="#4e4be3" stroke-width="3"/>
+      </svg>
+      <h1>FraudLens</h1>
+    </div>
+    <nav aria-label="Service">
+      <a id="health" href="/ready"><i></i><span>Checking API</span></a>
+      <a href="/docs">API docs <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 18 18 6M6 6h12v12"/></svg></a>
+    </nav>
+  </div>
+</header>
+<main class="wrap">
+  <div class="intro">
+    <h2>Score a transaction</h2>
+    <p>Test a synthetic payment to see its fraud risk, decision and contributing factors.</p>
+  </div>
+  <div class="grid">
+    <section class="panel">
+      <div class="line">
+        <h3><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="M2 10h20M6 15h4"/></svg>Payment details</h3>
+        <button class="text" type="reset" form="score" id="reset">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10a8 8 0 1 1 1 7M4 4v6h6"/></svg>Reset
+        </button>
+      </div>
+      <form id="score">
+        <fieldset id="fields">
+          <label for="user">Demo customer</label>
+          <select id="user" aria-describedby="description">__OPTIONS__</select>
+          <p id="description" class="small"></p>
+          <label for="amount">Payment amount</label>
+          <div class="money">
+            <span aria-hidden="true">$</span>
+            <input id="amount" type="number" min="0" step="0.01" inputmode="decimal" value="49.99" aria-label="Payment amount in US dollars" required>
+            <span aria-hidden="true">USD</span>
+          </div>
+          <div class="pair">
+            <div>
+              <label for="product">Product code</label>
+              <select id="product"><option>W</option><option>R</option><option>C</option><option>H</option><option>S</option></select>
+            </div>
+            <div>
+              <label for="device">Device</label>
+              <select id="device"><option value="">Unspecified</option><option value="mobile">Mobile</option><option value="desktop">Desktop</option></select>
+            </div>
+          </div>
+          <button id="submit" type="submit"><span>Score payment</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></button>
+        </fieldset>
+        <p class="small info"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.5v.2"/></svg>Scored payments update the shared demo history.</p>
+      </form>
+    </section>
+    <section class="panel" id="result" aria-labelledby="assessment">
+      <div class="line">
+        <h3 id="assessment"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 3.5 5v6c0 5 3 8 8.5 11 5.5-3 8.5-6 8.5-11V5zM8.5 12l2.5 2.5 5-5"/></svg>Risk assessment</h3>
+        <span class="badge" id="status">Waiting</span>
+      </div>
+      <div class="dial">
+        <svg viewBox="0 0 300 155" aria-hidden="true">
+          <defs>
+            <linearGradient id="scale">
+              <stop stop-color="#46e3bc"/><stop offset=".32" stop-color="#9cdea3"/>
+              <stop offset=".57" stop-color="#ffdb78"/><stop offset=".8" stop-color="#ff996a"/><stop offset="1" stop-color="#ff657a"/>
+            </linearGradient>
+          </defs>
+          <path d="M22 143a128 128 0 0 1 256 0" pathLength="100" stroke="url(#scale)" stroke-width="13" stroke-dasharray="1.55 .5" stroke-linecap="butt"/>
+          <path d="M39 143a111 111 0 0 1 222 0" pathLength="100" stroke="#9caac8" stroke-dasharray=".36 4.62" stroke-width="5" stroke-linecap="butt"/>
+          <circle id="marker" cx="22" cy="143" r="8" fill="#16233f" stroke="white" stroke-width="4" visibility="hidden"/>
+        </svg>
+        <div class="reading">
+          <strong id="risk">—</strong>
+          <span>Fraud probability</span>
+        </div>
+        <div class="bounds" aria-hidden="true"><span>0%</span><span>100%</span></div>
+      </div>
+      <div class="insight">
+        <h4 id="summary">Ready to score</h4>
+        <p id="note">Submit a payment to see the decision and the factors that raised its estimated risk.</p>
+        <ul id="reasons"></ul>
+        <p id="meta" class="small"></p>
+      </div>
+      <p id="announcement" class="sr-only" role="status" aria-atomic="true"></p>
+    </section>
+  </div>
+  <section class="panel history">
+    <div class="line">
+      <h3><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11a9 9 0 1 1 1 6M3 5v6h6M12 7v5l3 2"/></svg>Recent payments</h3>
+      <span class="small">Last 5 in this tab</span>
+    </div>
+    <p id="empty">Your scored payments will appear here.</p>
+    <table hidden>
+      <thead><tr><th>Customer</th><th>Amount</th><th>Product</th><th>Device</th><th>Risk</th><th>Decision</th></tr></thead>
+      <tbody id="recent"></tbody>
+    </table>
+  </section>
+  <details>
+    <summary>API response</summary>
+    <pre id="raw">No response yet.</pre>
+  </details>
+  <details>
+    <summary>Try with curl</summary>
+    <p>Use a new transaction ID for each payment.</p>
+    <pre id="curl"></pre>
+  </details>
+  <footer class="small line">
+    <span>Champion <code>__MODEL__</code> · __SEED__</span>
+    <a href="/metrics">Service metrics</a>
+  </footer>
+</main>
+<script>__SCRIPT__</script>
+</body>
+</html>
