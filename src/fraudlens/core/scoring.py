@@ -60,6 +60,10 @@ class InvalidPredictionError(ArithmeticError):
     """The model failed to produce one valid payment probability."""
 
 
+#: Entity keys the score log keeps for investigation (FL-75).
+ENTITY_COLUMNS = ("user_key", "device_key", "merchant_key", "address_key", "product_key")
+
+
 class InvalidTransactionError(ValueError):
     """The transaction cannot be scored as sent (a field has the wrong type or value)."""
 
@@ -332,6 +336,11 @@ class ScoringService:
         for column in self.bundle.categorical:
             value = event.get(column)
             entry[column] = value if isinstance(value, str) else None
+        # FL-75: what an analyst searches by and reads first.
+        for column in ENTITY_COLUMNS:
+            value = event.get(column)
+            entry.setdefault(column, value if isinstance(value, str) else None)
+        entry["top_reasons"] = ",".join(r.feature for r in result.reasons)
         return entry
 
     def _log_score(
