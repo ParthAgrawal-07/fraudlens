@@ -17,7 +17,7 @@ from collections.abc import AsyncIterator, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from typing import Any
 
-from fastapi import FastAPI, Request, Response
+from fastapi import Depends, FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse
 from prometheus_client import CONTENT_TYPE_LATEST, CollectorRegistry, generate_latest, multiprocess
@@ -25,7 +25,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from fraudlens.api.landing import landing_page
 from fraudlens.api.metrics import ApiMetrics
-from fraudlens.api.middleware import RequestContextMiddleware
+from fraudlens.api.middleware import BodyLimitMiddleware, RequestContextMiddleware
 from fraudlens.api.problems import problem
 from fraudlens.api.schemas import (
     HealthOut,
@@ -36,6 +36,8 @@ from fraudlens.api.schemas import (
     TransactionIn,
 )
 from fraudlens.api.score_buffer import ScoreBuffer
+from fraudlens.api.security import AccessDeniedError, Guard
+from fraudlens.core.access import AccessPolicy, Permission, Principal
 from fraudlens.core.batching import BatchTimeoutError
 from fraudlens.core.features import (
     FeatureStoreUnavailableError,
@@ -54,6 +56,8 @@ log = logging.getLogger("fraudlens.api")
 RETRY_AFTER = "1"
 
 ServiceFactory = Callable[[], ScoringService]
+#: FL-72: the largest request body accepted; a scoring request is about 2 KB.
+MAX_BODY_BYTES = 64 * 1024
 
 
 def _lifespan(
@@ -85,8 +89,17 @@ def _lifespan(
     return lifespan
 
 
-def create_app(service_factory: ServiceFactory, *, title: str = "FraudLens") -> FastAPI:
+def create_app(
+    service_factory: ServiceFactory,
+    *,
+    title: str = "FraudLens",
+    access: AccessPolicy | None = None,
+    max_body_bytes: int = MAX_BODY_BYTES,
+) -> FastAPI:
+    """The API. ``access`` (FL-72) sets authentication, roles and rate limits; None, as in
+    most tests, is open access with no limit."""
     metrics = ApiMetrics()
+    guard = Guard(access or AccessPolicy(rate_per_minute=0))
 
     app = FastAPI(
         title=title,
@@ -96,6 +109,8 @@ def create_app(service_factory: ServiceFactory, *, title: str = "FraudLens") -> 
     )
     app.state.service = None
     app.state.metrics = metrics
+    app.state.guard = guard
+    app.add_middleware(BodyLimitMiddleware, max_bytes=max_body_bytes)
     app.add_middleware(RequestContextMiddleware, metrics=metrics)
     _add_problem_handlers(app)
 
@@ -103,12 +118,20 @@ def create_app(service_factory: ServiceFactory, *, title: str = "FraudLens") -> 
         "/v1/score",
         response_model=ScoreOut,
         responses={
+            401: {"description": "No valid API key (when authentication is on)."},
+            403: {"description": "The key's role may not score."},
             409: {"description": "Already scored, or older than the user's last event."},
+            413: {"description": "The body is too large."},
             422: {"description": "The transaction is not valid."},
+            429: {"description": "Rate limit spent; see Retry-After."},
             503: {"description": "Scoring temporarily unavailable. See the problem type."},
         },
     )
-    def score(transaction: TransactionIn, request: Request) -> ScoreOut:
+    def score(
+        transaction: TransactionIn,
+        request: Request,
+        principal: Principal = Depends(guard.require(Permission.SCORE)),  # noqa: B008
+    ) -> ScoreOut:
         service = _service(request)
         result = service.score(transaction.to_event())
         metrics.decisions.labels(result.decision.value).inc()
@@ -128,6 +151,7 @@ def create_app(service_factory: ServiceFactory, *, title: str = "FraudLens") -> 
                 "fraud_probability": round(result.fraud_probability, 6),
                 "decision": result.decision.value,
                 "model_version": result.model_version,
+                "actor": principal.key_id,
             },
         )
         return ScoreOut.from_result(result, request.state.request_id)
@@ -136,11 +160,18 @@ def create_app(service_factory: ServiceFactory, *, title: str = "FraudLens") -> 
         "/v1/labels",
         response_model=LabelOut,
         responses={
+            401: {"description": "No valid API key (when authentication is on)."},
+            403: {"description": "The key's role may not label."},
             404: {"description": "No transaction with this id was scored."},
+            429: {"description": "Rate limit spent; see Retry-After."},
             503: {"description": "The feature store cannot be reached; retry."},
         },
     )
-    def label(body: LabelIn, request: Request) -> LabelOut:
+    def label(
+        body: LabelIn,
+        request: Request,
+        principal: Principal = Depends(guard.require(Permission.LABEL)),  # noqa: B008
+    ) -> LabelOut:
         recorded = _service(request).label(
             body.transaction_id, body.is_fraud, labelled_at=body.labelled_at
         )
@@ -153,6 +184,7 @@ def create_app(service_factory: ServiceFactory, *, title: str = "FraudLens") -> 
                 "is_fraud": body.is_fraud,
                 "labelled_at": body.labelled_at.isoformat(),
                 "recorded": recorded,
+                "actor": principal.key_id,
             },
         )
         return LabelOut(
@@ -169,6 +201,7 @@ def create_app(service_factory: ServiceFactory, *, title: str = "FraudLens") -> 
             landing_page(
                 service.model_version if service else None,
                 seeded=bool(service and service.demo_seeded),
+                needs_key=guard.policy.required,
             )
         )
 
@@ -191,7 +224,7 @@ def create_app(service_factory: ServiceFactory, *, title: str = "FraudLens") -> 
         )
         return JSONResponse(body.model_dump(), status_code=200 if redis else 503)
 
-    @app.get("/metrics", include_in_schema=False)
+    @app.get("/metrics", include_in_schema=False, dependencies=[Depends(guard.metrics_check())])
     def prometheus() -> Response:
         registry = metrics.registry
         if os.environ.get("PROMETHEUS_MULTIPROC_DIR"):
@@ -255,6 +288,18 @@ def _add_problem_handlers(app: FastAPI) -> None:
     ]
     for error_type, status, slug, title in domain:
         app.add_exception_handler(error_type, _domain_handler(status, slug, title, request_id))
+
+    @app.exception_handler(AccessDeniedError)
+    async def denied(request: Request, error: AccessDeniedError) -> Response:
+        return problem(
+            error.status,
+            error.title,
+            slug=error.slug,
+            detail=error.detail,
+            instance=request.url.path,
+            request_id=request_id(request),
+            headers=error.headers,
+        )
 
 
 def _domain_handler(

@@ -145,6 +145,7 @@ the real-data numbers are still to be filled.
 | [0020](docs/adr/0020-onnx-optimization-and-int8.md) | Offline ONNX optimization and an INT8 copy behind a quality gate |
 | [0021](docs/adr/0021-micro-batching.md) | Micro-batching built and tested, off in v2 |
 | [0022](docs/adr/0022-label-confirmation.md) | Respect late confirmations when scoring historical payments |
+| [0023](docs/adr/0023-api-keys-roles-and-rate-limits.md) | API keys with roles, and per-client rate limits |
 
 ## Testing strategy
 
@@ -342,6 +343,27 @@ that target even at 25 requests/s. Nightly checks now fail on request errors, p9
 50 ms or throughput below 90% of target. Run `make bench-models` to compare LightGBM,
 the calibrated ONNX student and temporary int8 inference on the same validation rows.
 The result in `reports/serving_comparison.json` excludes Redis and HTTP.
+
+### Authentication and rate limits
+
+With `FRAUDLENS_AUTH_REQUIRED=true` every scoring, label and metrics request needs an API
+key ([ADR 0023](docs/adr/0023-api-keys-roles-and-rate-limits.md)). Keys have one role:
+`scorer`, `labeller`, `analyst`, `monitor` or `admin`. Only their SHA-256 hashes are
+configured.
+
+```bash
+make api-key KEY_ID=payments ROLE=scorer   # prints the key once and its entry
+export FRAUDLENS_API_KEYS="payments:scorer:<sha256>,chargebacks:labeller:<sha256>"
+export FRAUDLENS_AUTH_REQUIRED=true
+curl -s localhost:8000/v1/score -H "authorization: Bearer $KEY" -H 'content-type: application/json' \
+  -d '{"transaction_id": 2, "amount": 12.0, "user_key": "u1"}'
+```
+
+Without a valid key the API answers 401; with a key whose role lacks the permission,
+403. Each key (or client address, when authentication is off) may send 600 requests a
+minute with bursts of 60 (`FRAUDLENS_RATE_LIMIT_PER_MINUTE`, `FRAUDLENS_RATE_LIMIT_BURST`;
+0 turns the limit off), then gets 429 with `Retry-After`. Repeated invalid keys from one
+address also get 429. Bodies over 64 KiB get 413.
 
 ### Serving optimizations
 

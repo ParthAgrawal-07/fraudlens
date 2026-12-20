@@ -57,6 +57,11 @@
               <select id="device"><option value="">Unspecified</option><option value="mobile">Mobile</option><option value="desktop">Desktop</option></select>
             </div>
           </div>
+          <div id="key-field" __KEY_HIDDEN__>
+            <label for="api-key">API key</label>
+            <input id="api-key" type="password" autocomplete="off" spellcheck="false" placeholder="flk_..." aria-describedby="key-note">
+            <p id="key-note" class="small">This service requires a key with the scorer role. It stays in this tab only.</p>
+          </div>
           <button id="submit" type="submit"><span>Score payment</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></button>
         </fieldset>
         <p class="small info"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.5v.2"/></svg>Scored payments update the shared demo history.</p>

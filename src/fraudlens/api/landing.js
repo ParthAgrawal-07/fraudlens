@@ -27,7 +27,8 @@ function payment() {
 
 function example() {
   el("curl").textContent = el("amount").validity.valid
-    ? "curl -s " + location.origin + "/v1/score \\\n  -H 'content-type: application/json' \\\n  -d '" +
+    ? "curl -s " + location.origin + "/v1/score \\\n  -H 'content-type: application/json' \\\n" +
+      (el("key-field").hidden ? "" : "  -H \"authorization: Bearer $FRAUDLENS_API_KEY\" \\\n") + "  -d '" +
       JSON.stringify(payment()) + "'"
     : "Enter a valid amount to generate a request.";
 }
@@ -135,7 +136,7 @@ el("score").addEventListener("input", example);
 el("score").addEventListener("reset", () => {
   clearResult();
   assessment("", "Waiting", "Ready to score", "Submit a payment to see its decision and estimated risk.");
-  queueMicrotask(selectUser);
+  queueMicrotask(() => { selectUser(); el("api-key").value = sessionStorage.getItem("fraudlens-key") || ""; });
 });
 el("score").addEventListener("submit", async event => {
   event.preventDefault();
@@ -149,8 +150,11 @@ el("score").addEventListener("submit", async event => {
   assessment("", "Scoring", "Assessing payment…", "The first request may take a little longer.");
   el("raw").textContent = "Waiting for a response…";
   try {
+    const headers = {"content-type":"application/json"};
+    const key = el("api-key").value.trim();
+    if (key) { headers.authorization = "Bearer " + key; sessionStorage.setItem("fraudlens-key", key); }
     const response = await fetch("/v1/score", {
-      method:"POST", headers:{"content-type":"application/json"},
+      method:"POST", headers,
       body:JSON.stringify(body), signal:AbortSignal.timeout(30000)
     });
     const data = await response.json().catch(() => null);
@@ -175,3 +179,5 @@ el("score").addEventListener("submit", async event => {
 });
 selectUser();
 readiness();
+
+el("api-key").value = sessionStorage.getItem("fraudlens-key") || "";

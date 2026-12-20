@@ -16,6 +16,7 @@ from fraudlens.adapters.redis_features import RedisOnlineFeatureEngine
 from fraudlens.adapters.redis_score_log import RedisScoreLog
 from fraudlens.adapters.system_clock import SystemClock
 from fraudlens.config import Settings
+from fraudlens.core.access import AccessPolicy, KeyRing
 from fraudlens.core.batching import MicroBatcher
 from fraudlens.core.demo import demo_transactions
 from fraudlens.core.features import FeatureConfig, FeatureStoreUnavailableError
@@ -218,7 +219,27 @@ def build_app(settings: Settings | None = None) -> FastAPI:
 
     resolved = settings or Settings()
     configure_logging(resolved.log_level)
-    return create_app(lambda: start_scoring_service(resolved))
+    return create_app(
+        lambda: start_scoring_service(resolved),
+        access=build_access_policy(resolved),
+        max_body_bytes=resolved.max_body_bytes,
+    )
+
+
+def build_access_policy(settings: Settings) -> AccessPolicy:
+    """FL-72: who may call the API and how often, from ``FRAUDLENS_AUTH_*`` settings."""
+    keyring = KeyRing.parse(settings.api_keys)
+    if len(keyring) and not settings.auth_required:
+        log.warning("API keys are configured but FRAUDLENS_AUTH_REQUIRED is off; not enforced")
+    return AccessPolicy(
+        required=settings.auth_required,
+        keyring=keyring,
+        rate_per_minute=settings.rate_limit_per_minute,
+        burst=settings.rate_limit_burst,
+        auth_failures_per_minute=settings.auth_failures_per_minute,
+        trust_proxy_headers=settings.trust_proxy_headers,
+        public_metrics=settings.public_metrics,
+    )
 
 
 def start_scoring_service(settings: Settings) -> ScoringService:
