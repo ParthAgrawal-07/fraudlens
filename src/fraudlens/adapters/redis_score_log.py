@@ -8,10 +8,13 @@ with ``XREVRANGE``.
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping, Sequence
+import time
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 from redis import Redis
+
+from fraudlens.adapters.redis_connection import connect
 
 FIELD = "v"
 
@@ -19,13 +22,26 @@ FIELD = "v"
 class RedisScoreLog:
     """Implements :class:`fraudlens.core.ports.ScoreLog` on a Redis Stream."""
 
-    def __init__(self, client: Redis, key: str = "fraudlens:scores", maxlen: int = 50_000) -> None:
+    def __init__(
+        self,
+        client: Redis,
+        key: str = "fraudlens:scores",
+        maxlen: int = 50_000,
+        *,
+        retention_days: float = 0,
+        now_ms: Callable[[], int] = lambda: int(time.time() * 1000),
+    ) -> None:
         if maxlen < 1:
             msg = "maxlen must be at least 1"
             raise ValueError(msg)
+        if retention_days < 0:
+            raise ValueError("retention_days must be at least 0 (0 keeps by count only)")
         self.client = client
         self.key = key
         self.maxlen = maxlen
+        # FL-73: entries older than this are dropped on append (0: count cap only).
+        self.retention_ms = int(retention_days * 86_400_000)
+        self._now_ms = now_ms
 
     @classmethod
     def from_url(
@@ -35,13 +51,21 @@ class RedisScoreLog:
         key: str = "fraudlens:scores",
         maxlen: int = 50_000,
         socket_timeout: float | None = None,
+        retention_days: float = 0,
     ) -> RedisScoreLog:
-        client = Redis.from_url(url, decode_responses=True, socket_timeout=socket_timeout)
-        return cls(client, key=key, maxlen=maxlen)
+        client = connect(url, socket_timeout=socket_timeout)
+        return cls(client, key=key, maxlen=maxlen, retention_days=retention_days)
 
     def record(self, entry: Mapping[str, Any]) -> None:
         payload = json.dumps(entry, separators=(",", ":"), allow_nan=False, default=str)
-        self.client.xadd(self.key, {FIELD: payload}, maxlen=self.maxlen, approximate=True)
+        if not self.retention_ms:
+            self.client.xadd(self.key, {FIELD: payload}, maxlen=self.maxlen, approximate=True)
+            return
+        now = self._now_ms()
+        pipe = self.client.pipeline(transaction=False)
+        pipe.xadd(self.key, {FIELD: payload}, maxlen=self.maxlen, approximate=True)
+        pipe.xtrim(self.key, minid=str(now - self.retention_ms), approximate=False)
+        pipe.execute()
 
     def recent(self, count: int) -> Sequence[Mapping[str, Any]]:
         if count < 1:

@@ -82,6 +82,18 @@ class Settings(BaseSettings):
     # Serve /metrics without a key even when auth_required is on.
     public_metrics: bool = False
     max_body_bytes: int = Field(default=64 * 1024, ge=1024)
+    # FL-73 (ADR-0024): Redis resilience. Connection failures are retried with backoff;
+    # after breaker_failures failures in a row the feature store circuit opens for
+    # breaker_reset_seconds and requests fail fast with 503.
+    redis_retries: int = Field(default=2, ge=0, le=10)
+    breaker_failures: int = Field(default=5, ge=1)
+    breaker_reset_seconds: float = Field(default=5.0, gt=0)
+    # FL-73: the audit trail (labels, refused requests) and data retention. Entries older
+    # than the retention are dropped; score_log_retention_days 0 keeps by count only.
+    audit_log_key: str = "fraudlens:v2:audit"
+    audit_retention_days: float = Field(default=365.0, gt=0)
+    audit_maxlen: int = Field(default=100_000, ge=1)
+    score_log_retention_days: float = Field(default=30.0, ge=0)
 
     @field_validator("optimizations", mode="before")
     @classmethod

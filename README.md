@@ -146,6 +146,7 @@ the real-data numbers are still to be filled.
 | [0021](docs/adr/0021-micro-batching.md) | Micro-batching built and tested, off in v2 |
 | [0022](docs/adr/0022-label-confirmation.md) | Respect late confirmations when scoring historical payments |
 | [0023](docs/adr/0023-api-keys-roles-and-rate-limits.md) | API keys with roles, and per-client rate limits |
+| [0024](docs/adr/0024-redis-resilience-audit-and-retention.md) | Redis failover, circuit breaking, an audit trail and retention |
 
 ## Testing strategy
 
@@ -364,6 +365,19 @@ Without a valid key the API answers 401; with a key whose role lacks the permiss
 minute with bursts of 60 (`FRAUDLENS_RATE_LIMIT_PER_MINUTE`, `FRAUDLENS_RATE_LIMIT_BURST`;
 0 turns the limit off), then gets 429 with `Retry-After`. Repeated invalid keys from one
 address also get 429. Bodies over 64 KiB get 413.
+
+### Redis failover, audit trail and retention
+
+`FRAUDLENS_REDIS_URL` may name a Sentinel group
+(`redis+sentinel://s1:26379,s2:26379/mymaster/0`), so a promoted replica is found without
+a restart. After five Redis failures in a row the API answers 503 at once for five
+seconds rather than waiting for timeouts, and `/ready` closes the circuit when Redis
+answers again. If the store comes back empty, `/ready` counts the reset and re-seeds the
+demo customers ([ADR 0024](docs/adr/0024-redis-resilience-audit-and-retention.md)).
+
+Every label, every refused role and every invalid key goes to an audit trail that admins
+read at `GET /v1/audit?action=label&limit=50`. Audit entries are kept 365 days and score
+log entries 30 days.
 
 ### Serving optimizations
 

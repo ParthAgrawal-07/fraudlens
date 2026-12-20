@@ -20,6 +20,7 @@ class Permission(StrEnum):
     LABEL = "label"  # POST /v1/labels
     INVESTIGATE = "investigate"  # read scored transactions, cases and trends
     METRICS = "metrics"  # GET /metrics
+    AUDIT = "audit"  # GET /v1/audit (FL-73)
 
 
 class Role(StrEnum):

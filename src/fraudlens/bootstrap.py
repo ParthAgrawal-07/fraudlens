@@ -12,12 +12,15 @@ import logging
 from typing import TYPE_CHECKING
 
 from fraudlens.adapters.onnx_model import OnnxModel, tuned_options
+from fraudlens.adapters.redis_audit_log import RedisAuditLog
+from fraudlens.adapters.redis_connection import connect
 from fraudlens.adapters.redis_features import RedisOnlineFeatureEngine
 from fraudlens.adapters.redis_score_log import RedisScoreLog
 from fraudlens.adapters.system_clock import SystemClock
 from fraudlens.config import Settings
 from fraudlens.core.access import AccessPolicy, KeyRing
 from fraudlens.core.batching import MicroBatcher
+from fraudlens.core.breaker import CircuitBreaker
 from fraudlens.core.demo import demo_transactions
 from fraudlens.core.features import FeatureConfig, FeatureStoreUnavailableError
 from fraudlens.core.optimized import OptimizedModels
@@ -68,14 +71,32 @@ def build_online_features(
     prefix: str | None = None,
     history: int = 16,
     socket_timeout: float | None = None,
+    breaker: CircuitBreaker | None = None,
 ) -> RedisOnlineFeatureEngine:
-    """The Redis online feature engine at ``FRAUDLENS_REDIS_URL`` (FL-17)."""
+    """The Redis online feature engine at ``FRAUDLENS_REDIS_URL`` (FL-17), with connection
+    retries and, for serving, a circuit breaker (FL-73)."""
     return RedisOnlineFeatureEngine.from_url(
         settings.redis_url,
         socket_timeout=socket_timeout,
+        retries=settings.redis_retries,
         config=config,
         prefix=prefix or settings.redis_prefix,
         history=history,
+        breaker=breaker,
+    )
+
+
+def build_audit_log(settings: Settings) -> RedisAuditLog:
+    """The FL-73 audit trail: a Redis Stream next to the online features."""
+    return RedisAuditLog(
+        connect(
+            settings.redis_url,
+            socket_timeout=settings.redis_timeout_seconds,
+            retries=settings.redis_retries,
+        ),
+        key=settings.audit_log_key,
+        retention_days=settings.audit_retention_days,
+        maxlen=settings.audit_maxlen,
     )
 
 
@@ -88,6 +109,7 @@ def build_score_log(settings: Settings) -> RedisScoreLog | None:
         key=settings.score_log_key,
         maxlen=settings.score_log_maxlen,
         socket_timeout=settings.redis_timeout_seconds,
+        retention_days=settings.score_log_retention_days,
     )
 
 
@@ -108,6 +130,7 @@ def build_scoring_service(
         bundle.feature_config,
         history=bundle.history,
         socket_timeout=settings.redis_timeout_seconds,
+        breaker=CircuitBreaker(settings.breaker_failures, settings.breaker_reset_seconds),
     )
     candidate, candidate_version, policy = _candidate(settings, bundle)
     return ScoringService(
@@ -223,6 +246,7 @@ def build_app(settings: Settings | None = None) -> FastAPI:
         lambda: start_scoring_service(resolved),
         access=build_access_policy(resolved),
         max_body_bytes=resolved.max_body_bytes,
+        audit=build_audit_log(resolved),
     )
 
 
@@ -255,11 +279,18 @@ def start_scoring_service(settings: Settings) -> ScoringService:
         service.close()
         raise
     if settings.seed_demo:
-        try:
-            added = service.seed(demo_transactions(service.clock.now()))
-        except FeatureStoreUnavailableError:
-            log.warning("demo customers not seeded: the feature store cannot be reached")
-        else:
-            service.demo_seeded = True
-            log.info("demo customers seeded", extra={"transactions": added})
+        _seed_demo(service)
+        # FL-73: an in-memory Redis that restarts loses the demo history; re-seed it when
+        # the readiness check finds the store wiped.
+        service.on_store_reset = lambda: _seed_demo(service)
     return service
+
+
+def _seed_demo(service: ScoringService) -> None:
+    try:
+        added = service.seed(demo_transactions(service.clock.now()))
+    except FeatureStoreUnavailableError:
+        log.warning("demo customers not seeded: the feature store cannot be reached")
+    else:
+        service.demo_seeded = True
+        log.info("demo customers seeded", extra={"transactions": added})

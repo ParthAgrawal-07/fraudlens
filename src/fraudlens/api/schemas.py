@@ -154,6 +154,11 @@ class LabelOut(BaseModel):
     recorded: bool = Field(description="False when the transaction already had a label.")
 
 
+class AuditOut(BaseModel):
+    enabled: bool = Field(description="False when no audit log is configured.")
+    entries: list[dict[str, Any]] = Field(description="Newest first; each has action, actor, at.")
+
+
 class HealthOut(BaseModel):
     status: str
 

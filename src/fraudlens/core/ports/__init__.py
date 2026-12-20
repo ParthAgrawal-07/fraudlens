@@ -16,9 +16,10 @@ from fraudlens.core.ports.models import (
     TensorInputs,
     TensorModel,
 )
-from fraudlens.core.ports.monitoring import ScoreLog
+from fraudlens.core.ports.monitoring import AuditLog, ScoreLog
 
 __all__ = [
+    "AuditLog",
     "Clock",
     "FeatureColumns",
     "FeatureStore",
