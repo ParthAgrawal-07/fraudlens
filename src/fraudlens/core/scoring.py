@@ -7,7 +7,8 @@
 2. encode the history and the transaction as the student's tensors and run the student
    (a :class:`~fraudlens.core.ports.TensorModel`, ONNX Runtime in production);
 3. calibrate the probability and apply the deciding model's fitted action thresholds;
-4. explain the score with the linear surrogate of the bundle (ADR-0013);
+4. explain the score with the linear surrogate of the bundle (ADR-0013), or with
+   occlusion on the served model itself (FL-76, ADR-0027);
 5. record the transaction in the online state, so later transactions see it;
 6. leave a copy of its features and score in the score log, if one is wired (FL-20), for
    the drift job. A failure there is logged and never fails the request.
@@ -16,7 +17,7 @@ With a candidate model (FL-21, ADR-0017) the same encoded inputs are scored twic
 shadow mode (``treatment_share`` 0) the candidate's score is only logged. In an A/B test a
 stable share of cards (``user_key``) is routed to the treatment arm, whose decision comes
 from the candidate; the other model's score is still logged as ``shadow_probability``.
-The reasons always come from the champion's surrogate.
+The reasons always explain the champion (its surrogate, or the champion model directly).
 
 Step 5 runs after the score, so a transaction never sees itself, exactly as offline.
 """
@@ -43,6 +44,7 @@ from fraudlens.core.features.online import (
     FeatureStoreUnavailableError,
 )
 from fraudlens.core.features.online import DuplicateTransactionError as DuplicateTransactionError  # noqa: PLC0414 - public exception
+from fraudlens.core.occlusion import occlusion_contributions
 from fraudlens.core.policy import StudentPolicy
 from fraudlens.core.ports import Clock, ScoreLog, TensorModel
 from fraudlens.core.serving import ServingBundle, StudentEncoder, to_micros
@@ -50,6 +52,8 @@ from fraudlens.core.splits import EVENT_TIME
 
 #: Inputs the surrogate scores separately but a reader thinks of as one thing.
 REASON_ALIASES: Mapping[str, str] = {"log_amount": "amount"}
+#: FL-76: how reasons are computed.
+EXPLANATIONS = ("surrogate", "direct")
 #: Fields every transaction needs.
 REQUIRED = ("transaction_id", "amount")
 
@@ -100,6 +104,7 @@ class ScoringService:
         treatment_share: float = 0.0,
         ab_salt: str = "fraudlens-ab",
         optimizations: frozenset[str] = frozenset(),
+        explanations: str = "surrogate",
     ) -> None:
         missing = [
             name
@@ -115,6 +120,11 @@ class ScoringService:
                 f"{bundle.feature_config}"
             )
             raise ValueError(msg)
+        if explanations not in EXPLANATIONS:
+            msg = f"explanations must be one of {EXPLANATIONS}, got {explanations!r}"
+            raise ValueError(msg)
+        #: FL-76: "surrogate" (ADR-0013) or "direct" (occlusion on the served model).
+        self.explanations = explanations
         self.bundle = bundle
         self.demo_seeded = False
         #: FL-73: called when the feature store reports it lost its data (see ready()).
@@ -152,6 +162,7 @@ class ScoringService:
         self.ab_salt = ab_salt
         self.encoder = StudentEncoder(bundle)
         self._names = bundle.surrogate.feature_names
+        self._missing_ids = [int(v.encode_values([None])[0]) for v in bundle.vocabularies]
 
     @property
     def model_version(self) -> str:
@@ -267,9 +278,7 @@ class ScoringService:
                 shadow = challenger
         predicted = time.perf_counter()
 
-        contributions = self.bundle.surrogate.contributions(
-            encoded.current_numeric, encoded.current_categorical
-        )
+        contributions = self._contributions(encoded)
         reasons = self._reasons({**event, **features, **encoded.row_features}, contributions)
         explained = time.perf_counter()
 
@@ -292,7 +301,8 @@ class ScoringService:
             timings_ms=timings,
             arm=arm,
             shadow_probability=shadow,
-            explanation_model=self.model_version,
+            explanation_model=self.model_version
+            + (" (occlusion)" if self.explanations == "direct" else ""),
             candidate_failed=self.candidate is not None and challenger is None,
         )
         if self.score_log is not None:
@@ -404,6 +414,22 @@ class ScoringService:
             when.replace(tzinfo=UTC) if when.tzinfo is None else when.astimezone(UTC)
         )
         return {k: v for k, v in event.items() if k in self._columns}
+
+    def _contributions(self, encoded: Any) -> np.ndarray[Any, Any]:
+        if self.explanations == "direct":
+            try:
+                return occlusion_contributions(
+                    self.model,
+                    encoded.inputs,
+                    numeric_columns=len(self.bundle.scaler.columns),
+                    categorical_missing=self._missing_ids,
+                )
+            except ValueError as error:
+                raise InvalidPredictionError(str(error)) from error
+        contributions: np.ndarray[Any, Any] = self.bundle.surrogate.contributions(
+            encoded.current_numeric, encoded.current_categorical
+        )
+        return contributions
 
     def _reasons(self, row: Mapping[str, Any], contributions: np.ndarray[Any, Any]) -> list[Reason]:
         merged: dict[str, float] = {}

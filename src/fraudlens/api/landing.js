@@ -104,7 +104,10 @@ function showScore(data, body, elapsed) {
   const device = selection("device").textContent;
   const context = [customer, amount, body.product_cd, device].join(" · ");
   const model = data.explanation_model === data.model_version
-    ? "Approximate factors raising risk" : "Approximate factors from " + data.explanation_model;
+    ? "Approximate factors raising risk"
+    : data.explanation_model.endsWith("(occlusion)")
+      ? "Factors measured on the model"
+      : "Approximate factors from " + data.explanation_model;
   const note = data.reasons.length ? model : "No positive risk factors were reported.";
   const fallback = data.candidate_failed ? " · Candidate unavailable, used champion" : "";
   assessment(data.decision, data.decision, context, note,

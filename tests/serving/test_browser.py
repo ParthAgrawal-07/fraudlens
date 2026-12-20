@@ -1,0 +1,191 @@
+"""Browser regression tests for the demo page and the analyst dashboard (FL-76).
+
+They drive Chromium through Playwright against the real app (fixture student, fakeredis)
+served by uvicorn on a loopback port. Marked ``browser``: ``make test-browser`` runs them,
+and the ``browser`` CI job installs Chromium for them. Without Playwright or Chromium they
+skip.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import socket
+import threading
+import time
+from collections.abc import Callable, Iterator
+from typing import Any
+
+import fakeredis
+import pytest
+import uvicorn
+
+from fraudlens.adapters.redis_audit_log import RedisAuditLog
+from fraudlens.adapters.redis_cases import RedisCaseStore
+from fraudlens.adapters.redis_score_log import RedisScoreLog
+from fraudlens.api.app import create_app
+from fraudlens.core.access import AccessPolicy, KeyRing, generate_key, hash_key
+from fraudlens.core.scoring import ScoringService
+from tests.serving.conftest import ServiceFactory
+
+pytestmark = pytest.mark.browser
+sync_api = pytest.importorskip("playwright.sync_api")
+
+KEY = generate_key()
+SPEC = f"ops:admin:{hash_key(KEY)}"
+WIDTHS = [320, 390, 768, 1280]
+
+
+def _free_port() -> int:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+def _serve(app: Any) -> Iterator[str]:
+    port = _free_port()
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    deadline = time.monotonic() + 20
+    while not server.started:
+        if time.monotonic() > deadline:
+            raise RuntimeError("uvicorn did not start")
+        time.sleep(0.05)
+    try:
+        yield f"http://127.0.0.1:{port}"
+    finally:
+        server.should_exit = True
+        thread.join(10)
+
+
+def _factory(make_service: ServiceFactory) -> Callable[[], ScoringService]:
+    redis = fakeredis.FakeRedis(decode_responses=True)
+
+    def make() -> ScoringService:
+        service = make_service()
+        service.score_log = RedisScoreLog(redis, "scores")
+        return service
+
+    return make
+
+
+@pytest.fixture(scope="module")
+def browser() -> Iterator[Any]:
+    with sync_api.sync_playwright() as playwright:
+        try:
+            chromium = playwright.chromium.launch()
+        except Exception as error:
+            if os.environ.get("FRAUDLENS_REQUIRE_BROWSER"):
+                raise  # CI installed Chromium: a launch failure is a failure, not a skip
+            pytest.skip(f"Chromium is not installed: {error}")
+        yield chromium
+        chromium.close()
+
+
+@pytest.fixture
+def open_url(make_service: ServiceFactory) -> Iterator[str]:
+    redis = fakeredis.FakeRedis(decode_responses=True)
+    app = create_app(
+        _factory(make_service),
+        audit=RedisAuditLog(redis, "audit"),
+        cases=RedisCaseStore(redis, "t"),
+    )
+    yield from _serve(app)
+
+
+@pytest.fixture
+def secured_url(make_service: ServiceFactory) -> Iterator[str]:
+    policy = AccessPolicy(required=True, keyring=KeyRing.parse(SPEC))
+    yield from _serve(create_app(_factory(make_service), access=policy))
+
+
+def _no_horizontal_scroll(page: Any) -> None:
+    overflow = page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
+    assert overflow <= 1, f"page scrolls sideways by {overflow}px"
+
+
+@pytest.mark.parametrize("width", WIDTHS)
+def test_demo_scores_a_payment_and_lists_it(browser: Any, open_url: str, width: int) -> None:
+    page = browser.new_page(viewport={"width": width, "height": 900})
+    errors: list[str] = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.goto(open_url + "/")
+    sync_api.expect(page.locator("#health")).to_have_attribute("data-ready", "true")
+    assert page.locator("#key-field").is_hidden()
+    page.fill("#amount", "1250")
+    page.click("#submit")
+    sync_api.expect(page.locator("#risk")).to_have_text(re.compile(r"%$"))
+    sync_api.expect(page.locator("#status")).to_have_text(re.compile("approve|review|block"))
+    sync_api.expect(page.locator("#recent tr")).to_have_count(1)
+    assert page.locator("#empty").is_hidden()
+    _no_horizontal_scroll(page)
+    assert errors == []
+    page.close()
+
+
+def test_demo_rejects_an_invalid_amount_without_calling_the_api(
+    browser: Any, open_url: str
+) -> None:
+    page = browser.new_page()
+    calls: list[str] = []
+    page.on("request", lambda r: calls.append(r.url) if "/v1/score" in r.url else None)
+    page.goto(open_url + "/")
+    page.fill("#amount", "-5")
+    page.click("#submit")
+    page.wait_for_timeout(300)
+    assert calls == []
+    assert page.locator("#amount").evaluate("e => e.validity.valid") is False
+    page.close()
+
+
+def test_demo_reports_a_failed_request(browser: Any, open_url: str) -> None:
+    page = browser.new_page()
+    page.route("**/v1/score", lambda route: route.fulfill(status=503, body="{}"))
+    page.goto(open_url + "/")
+    page.click("#submit")
+    sync_api.expect(page.locator("#status")).to_have_text("HTTP 503")
+    sync_api.expect(page.locator("#recent tr")).to_have_count(0)
+    page.close()
+
+
+def test_demo_asks_for_a_key_when_auth_is_on(browser: Any, secured_url: str) -> None:
+    page = browser.new_page()
+    page.goto(secured_url + "/")
+    assert page.locator("#key-field").is_visible()
+    page.click("#submit")
+    sync_api.expect(page.locator("#status")).to_have_text("HTTP 401")
+    page.fill("#api-key", KEY)
+    page.click("#submit")
+    sync_api.expect(page.locator("#risk")).to_have_text(re.compile(r"%$"))
+    assert "Bearer $FRAUDLENS_API_KEY" in page.locator("#curl").inner_text()
+    page.close()
+
+
+@pytest.mark.parametrize("width", [390, 1280])
+def test_dashboard_search_case_and_resolution(browser: Any, open_url: str, width: int) -> None:
+    page = browser.new_page(viewport={"width": width, "height": 900})
+    errors: list[str] = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.goto(open_url + "/")
+    page.fill("#amount", "980")
+    page.click("#submit")
+    sync_api.expect(page.locator("#recent tr")).to_have_count(1)
+
+    page.goto(open_url + "/dashboard")
+    sync_api.expect(page.locator("#totals strong").first).to_be_visible()
+    page.click("#search button[type=submit]")
+    rows = page.locator("#results tr")
+    sync_api.expect(rows).to_have_count(1)
+    sync_api.expect(rows.first).to_contain_text("$980.00")
+    rows.first.get_by_role("button", name="Open case").click()
+    sync_api.expect(page.locator("#detail-title")).to_contain_text("open")
+    sync_api.expect(page.locator("#cases tr")).to_have_count(1)
+    page.fill("#c-note", "Cardholder confirmed fraud")
+    page.get_by_role("button", name="Confirm fraud").click()
+    sync_api.expect(page.locator("#detail-title")).to_contain_text("closed")
+    sync_api.expect(page.locator("#notes li")).to_contain_text("Cardholder confirmed fraud")
+    assert page.get_by_role("button", name="Confirm fraud").is_disabled()
+    _no_horizontal_scroll(page)
+    assert errors == []
+    page.close()

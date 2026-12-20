@@ -44,6 +44,7 @@ dev = [
     "locust>=2.40",
     "matplotlib>=3.11.2",
     "mypy>=1.18",
+    "playwright>=1.49",
     "pre-commit>=4.0",
     "pre-commit-hooks>=5.0",
     "py-spy>=0.4.4",
@@ -112,10 +113,11 @@ addopts = [
     "-ra",
     "--strict-markers",
     "--strict-config",
-    "-m", "not slow",
+    "-m", "not slow and not browser",
 ]
 markers = [
     "slow: training or load tests; run nightly or manually with `make test-slow`",
+    "browser: Playwright tests in Chromium; run with `make test-browser`",
 ]
 filterwarnings = [
     "error::DeprecationWarning:fraudlens.*",

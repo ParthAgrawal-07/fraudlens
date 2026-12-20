@@ -22,6 +22,9 @@ follow [Semantic Versioning](https://semver.org/). Each story is a GitHub issue 
 - An analyst dashboard at `/dashboard` with risk trends, transaction search and cases;
   resolving a case as fraud or legitimate records the label (analyst feedback). The score
   log keeps entity keys and top reasons (FL-75, ADR-0026).
+- `FRAUDLENS_EXPLANATIONS=direct`: reasons measured on the served model by occlusion.
+  Playwright browser regression tests for the demo and dashboard, with a CI job
+  (FL-76, ADR-0027).
 
 ## [1.0.0] - unreleased
 

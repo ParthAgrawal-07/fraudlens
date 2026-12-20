@@ -244,9 +244,9 @@ def trends(
     totals = [[0, 0, 0, 0, 0.0] for _ in range(count)]  # total, approve, review, block, sum p
     for entry in entries:
         when = _time(entry)
-        if not start <= when < end:
+        if not start <= when <= end:
             continue
-        slot = totals[int((when - start) / width)]
+        slot = totals[min(count - 1, int((when - start) / width))]
         slot[0] += 1
         decision = entry.get("decision")
         if decision in ("approve", "review", "block"):
