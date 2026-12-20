@@ -105,7 +105,7 @@ def test_alpha_one_is_plain_bce_on_the_labels() -> None:
     )
 
 
-@pytest.mark.parametrize("soft", ["kl", "mse"])
+@pytest.mark.parametrize("soft", ["kl", "mse", "logit"])
 def test_soft_loss_is_smallest_where_the_student_matches_the_teacher(soft: str) -> None:
     teacher = torch.tensor([0.1, 0.7])
     target = torch.stack([torch.zeros(2), teacher], dim=1)
@@ -116,6 +116,46 @@ def test_soft_loss_is_smallest_where_the_student_matches_the_teacher(soft: str) 
     assert matched.grad is not None
     assert torch.allclose(matched.grad, torch.zeros(2), atol=1e-6)
     assert loss(torch.logit(teacher) + 0.5, target) > value
+
+
+@pytest.mark.parametrize("soft", ["kl", "mse"])
+def test_unit_weights_give_the_fl16_loss(soft: str) -> None:
+    logits = torch.tensor([0.3, -1.2, 2.0, -3.0])
+    target = torch.tensor([[1.0, 0.2], [0.0, 0.9], [1.0, 0.5], [0.0, 0.01]])
+    plain = distill.distillation_loss(0.4, 2.0, soft)(logits, target)  # type: ignore[arg-type]
+    weighted = distill.distillation_loss(
+        0.4,
+        2.0,
+        soft,  # type: ignore[arg-type]
+        fraud_weight=1.0,
+        top_weight=1.0,
+        top_threshold=0.5,
+    )(logits, target)
+    hard = functional.binary_cross_entropy_with_logits(logits, target[:, 0])
+    assert float(plain) == pytest.approx(float(weighted))
+    assert float(distill.distillation_loss(1.0, 2.0, soft)(logits, target)) == pytest.approx(  # type: ignore[arg-type]
+        float(hard)
+    )
+
+
+def test_fraud_and_top_weights_move_the_emphasis() -> None:
+    logits = torch.tensor([-2.0, -2.0])  # both rows scored low
+    target = torch.tensor([[1.0, 0.9], [0.0, 0.01]])  # the first is a fraud the teacher ranks top
+    hard_plain = distill.distillation_loss(1.0, 1.0)(logits, target)
+    hard_weighted = distill.distillation_loss(1.0, 1.0, fraud_weight=4.0)(logits, target)
+    assert hard_weighted > hard_plain  # the missed fraud now counts more
+    soft_plain = distill.distillation_loss(0.0, 1.0, "logit")(logits, target)
+    soft_top = distill.distillation_loss(0.0, 1.0, "logit", top_weight=4.0, top_threshold=0.5)(
+        logits, target
+    )
+    assert soft_top > soft_plain
+
+
+def test_new_distill_settings_are_checked() -> None:
+    with pytest.raises(ValueError, match="positive"):
+        distill.DistillConfig(fraud_weight=0)
+    with pytest.raises(ValueError, match="top_share"):
+        distill.DistillConfig(top_share=1.0)
 
 
 def test_distillation_loss_checks_the_target_shape() -> None:
