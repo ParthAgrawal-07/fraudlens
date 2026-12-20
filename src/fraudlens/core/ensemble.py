@@ -31,7 +31,13 @@ from typing import Any, Literal
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
-from fraudlens.core.evaluation import CostMatrix, FloatArray, brier_score
+from fraudlens.core.evaluation import (
+    CostMatrix,
+    FloatArray,
+    brier_score,
+    labelled_scores,
+    probability_inputs,
+)
 
 #: Scores are clipped to [EPS, 1 - EPS] before taking logits, so 0 and 1 stay finite.
 EPS = 1e-6
@@ -209,8 +215,7 @@ def fit_platt(z: ArrayLike, y: ArrayLike, *, iterations: int = 100) -> PlattCali
     Targets are ``(positives + 1) / (positives + 2)`` and ``1 / (negatives + 2)`` instead
     of 1 and 0, as in Platt (1999), so a separable set does not push ``a`` to infinity.
     """
-    zs = np.asarray(z, dtype=np.float64)
-    labels = np.asarray(y, dtype=np.float64)
+    labels, zs = labelled_scores(y, z)
     positives, negatives = labels.sum(), labels.size - labels.sum()
     target = np.where(labels == 1, (positives + 1) / (positives + 2), 1 / (negatives + 2))
     a, b = 1.0, 0.0
@@ -236,11 +241,7 @@ def fit_isotonic(z: ArrayLike, y: ArrayLike) -> IsotonicCalibrator:
     (two knots, or one for a single value), and values are interpolated between blocks, as
     scikit-learn's ``IsotonicRegression`` does.
     """
-    zs = np.asarray(z, dtype=np.float64)
-    labels = np.asarray(y, dtype=np.float64)
-    if zs.size == 0:
-        msg = "cannot fit a calibrator on zero rows"
-        raise ValueError(msg)
+    labels, zs = labelled_scores(y, z)
     order = np.argsort(zs, kind="mergesort")
     zs, labels = zs[order], labels[order]
     unique, start = np.unique(zs, return_index=True)
@@ -286,9 +287,10 @@ def choose_calibrator(
     scored by calibrators fitted only on strictly earlier instants. Ties go to Platt (two parameters
     overfit less than a step function).
     """
-    zs = np.asarray(z, dtype=np.float64)
-    labels = np.asarray(y, dtype=np.int64)
-    time = np.asarray(times, dtype=np.int64)
+    labels, zs = labelled_scores(y, z)
+    time = np.asarray(times)
+    if time.shape != zs.shape or time.dtype.kind not in "iuf" or not np.isfinite(time).all():
+        raise ValueError("calibration needs one finite timestamp per score")
     instants = np.unique(time)
     if instants.size < 2:
         raise ValueError("calibration needs at least two instants")
@@ -342,12 +344,7 @@ def cost_threshold(
     if max_fpr is not None and not 0.0 < max_fpr < 1.0:
         msg = "max_fpr must be in (0, 1)"
         raise ValueError(msg)
-    y = np.asarray(y_true, dtype=np.int64)
-    p = np.asarray(probabilities, dtype=np.float64)
-    a = np.asarray(amounts, dtype=np.float64)
-    if not (y.shape == p.shape == a.shape) or y.ndim != 1 or y.size == 0:
-        msg = "y_true, probabilities and amounts must be 1-D, non-empty and the same length"
-        raise ValueError(msg)
+    y, p, a = probability_inputs(y_true, probabilities, amounts)
     order = np.argsort(-p, kind="mergesort")
     ps, ys, amts = p[order], y[order], a[order]
     last = np.r_[np.flatnonzero(np.diff(ps)), ps.size - 1]  # last row of each distinct score

@@ -7,6 +7,8 @@ import pytest
 from fraudlens.config import Settings
 from fraudlens.core.abtest import ArmRecall, compare_recall, decide
 from fraudlens.core.drift import detect_drift
+from fraudlens.core.ensemble import cost_threshold
+from fraudlens.core.evaluation import CostMatrix
 from fraudlens.core.layout import DataLayout
 from fraudlens.core.replay import ATTACK_ID_BASE
 from fraudlens.monitoring.drift import tested_columns as columns_for_drift
@@ -67,3 +69,20 @@ def test_policy_uses_whole_ties_and_a_separate_review_limit():
     assert policy.bands.decide(probabilities[1]).value == "review"
     assert policy.bands.decide(probabilities[2]).value == "review"
     assert policy.bands.decide(probabilities[3]).value == "approve"
+
+
+@pytest.mark.parametrize(
+    ("labels", "scores", "money"),
+    [
+        ([0, 0.75], [0.1, 0.8], [1, 1]),
+        ([0, 1], [0.1, 0.8], [1, -1]),
+        ([0, 1], [0.1, 0.8], [1, np.nan]),
+        ([0, 1], [0.1, 1.01], [1, 1]),
+        ([[0, 1]], [[0.1, 0.8]], [[1, 1]]),
+    ],
+)
+def test_policy_rejects_invalid_rows(labels, scores, money):
+    with pytest.raises(ValueError, match=r"y_true|amounts|scores"):
+        fit_policy(scores, labels, money, Settings())
+    with pytest.raises(ValueError, match=r"y_true|amounts|scores"):
+        cost_threshold(labels, scores, money, CostMatrix())

@@ -143,3 +143,27 @@ def test_operating_point_respects_the_fpr_limit(data: st.DataObject, max_fpr: fl
     if negatives:
         assert (flagged & (y == 0)).sum() / negatives <= max_fpr + 1e-12
     assert flagged.sum() == point.flagged
+
+
+def test_evaluate_matches_individual_metrics_with_one_sort(monkeypatch: pytest.MonkeyPatch) -> None:
+    scores = [0.8, 0.8, 0.7, 0.7, 0.2, 0.1]
+    expected = operating_point(Y, scores, 0.25)
+    calls = []
+    original = np.argsort
+
+    def counted(*args, **kwargs):
+        calls.append(1)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(np, "argsort", counted)
+    result = evaluate(Y, scores, A, max_fpr=0.25)
+    assert len(calls) == 1
+    assert result.pr_auc == average_precision(Y, scores)
+    assert result.roc_auc == roc_auc(Y, scores)
+    assert result.threshold == expected.threshold
+    assert result.expected_savings == expected_savings(Y, scores, A, expected.threshold)
+    assert result.calibration == calibration_bins(Y, scores)
+
+
+def test_cap_immediately_below_a_tied_group_is_respected() -> None:
+    assert operating_point(Y, S, np.nextafter(0.25, 0)).flagged == 1

@@ -21,7 +21,11 @@ class Settings(BaseSettings):
     """Runtime settings. Every field can be overridden with ``FRAUDLENS_<NAME>``."""
 
     model_config = SettingsConfigDict(
-        env_prefix="FRAUDLENS_", env_file=".env", env_file_encoding="utf-8", extra="ignore"
+        allow_inf_nan=False,
+        env_prefix="FRAUDLENS_",
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
     )
 
     data_dir: Path = Path("data")

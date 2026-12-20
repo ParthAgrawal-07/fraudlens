@@ -11,7 +11,7 @@ from numpy.typing import ArrayLike
 
 from fraudlens.config import Settings
 from fraudlens.core.ensemble import DecisionBands, fit_platt, logit, sigmoid
-from fraudlens.core.evaluation import FloatArray
+from fraudlens.core.evaluation import FloatArray, probability_inputs
 from fraudlens.core.policy import StudentPolicy
 
 
@@ -24,16 +24,9 @@ def fit_policy(
     endpoint for each possible block endpoint in linear time after sorting.
     """
 
-    y = np.asarray(labels, dtype=np.int64)
-    money = np.asarray(amounts, dtype=np.float64)
-    scores = np.asarray(raw, dtype=np.float64)
+    y, scores, money = probability_inputs(labels, raw, amounts)
     legitimate = int((y == 0).sum())
-    if (
-        not legitimate
-        or scores.shape != y.shape
-        or money.shape != y.shape
-        or not np.all((scores >= 0) & (scores <= 1))
-    ):
+    if not legitimate:
         raise ValueError("policy needs aligned ONNX scores and legitimate validation rows")
     z = logit(scores)
     a, b = _calibrate(z, y)
