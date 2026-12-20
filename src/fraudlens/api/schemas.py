@@ -69,7 +69,7 @@ class TransactionIn(BaseModel):
             msg = f"at most {MAX_EXTRA_FIELDS} extra fields are accepted"
             raise ValueError(msg)
         for name, value in extra.items():
-            if not EXTRA_FIELD.match(name):
+            if not EXTRA_FIELD.fullmatch(name):
                 msg = f"field name {name!r} must be lower-case letters, digits and underscores"
                 raise ValueError(msg)
             if value is None:

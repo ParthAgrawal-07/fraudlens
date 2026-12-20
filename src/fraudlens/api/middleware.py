@@ -32,7 +32,7 @@ def request_id_from(scope: Scope) -> str:
     for name, value in scope.get("headers", []):
         if name == HEADER.encode():
             candidate: str = bytes(value).decode("latin-1")
-            if VALID_ID.match(candidate):
+            if VALID_ID.fullmatch(candidate):
                 return candidate
             break
     return str(uuid.uuid4().hex)

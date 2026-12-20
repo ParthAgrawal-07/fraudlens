@@ -228,7 +228,11 @@ def start_scoring_service(settings: Settings) -> ScoringService:
     until it is) and the demo customers simply start with no history (FL-22).
     """
     service = build_scoring_service(settings)
-    service.warm_up()
+    try:
+        service.warm_up()
+    except Exception:
+        service.close()
+        raise
     if settings.seed_demo:
         try:
             added = service.seed(demo_transactions(service.clock.now()))

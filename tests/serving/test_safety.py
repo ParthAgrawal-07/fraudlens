@@ -15,6 +15,7 @@ from fraudlens.api.app import create_app
 from fraudlens.api.score_buffer import ScoreBuffer
 from fraudlens.bootstrap import build_candidate
 from fraudlens.config import Settings
+from fraudlens.core.batching import BatchTimeoutError, MicroBatcher
 from fraudlens.core.ensemble import time_halves
 from fraudlens.core.features.online import ConcurrentUpdateError, FeatureStoreUnavailableError
 from fraudlens.core.layout import DataLayout
@@ -160,3 +161,78 @@ def test_bounded_log_never_waits_for_a_stalled_sink():
         release.set()
         sink.close()
     assert len(lost) == 3
+
+
+def test_api_observes_late_confirmation_strictly_after_it_arrives(make_service):
+    service = make_service()
+    service.score(event(1))
+    confirmation = event(1, day=12)["event_time"]
+    label = {"transaction_id": 1, "is_fraud": True, "labelled_at": confirmation.isoformat()}
+    with TestClient(create_app(lambda: service)) as client:
+        assert client.post("/v1/labels", json=label).json()["recorded"]
+        assert not client.post("/v1/labels", json=label).json()["recorded"]
+    for day in (8, 12, 13):
+        values = service.engine.features(event(2, "other", day))
+        expected = 1.0 if day > 12 else None
+        assert values["device_fraud_rate"] == values["product_fraud_rate"] == expected
+
+
+@pytest.mark.parametrize("scores", [[], [0.7, 0.3], [np.nan], [np.inf], [-0.1], [1.1]])
+def test_invalid_model_output_never_consumes_the_transaction(make_service, scores):
+    service = make_service()
+    original = service.model
+
+    class Broken:
+        def predict_tensors(self, _inputs):
+            return scores
+
+    service.model = Broken()
+    payment = {"transaction_id": 12, "amount": 100}
+    with TestClient(create_app(lambda: service)) as client:
+        response = client.post("/v1/score", json=payment)
+        assert response.status_code == 503
+        assert response.json()["type"] == "/problems/invalid-prediction"
+        assert not service.engine.is_observed(12)
+        service.model = original
+        assert client.post("/v1/score", json=payment).status_code == 200
+
+
+def test_batch_timeout_does_not_blame_redis(make_service):
+    service = make_service()
+
+    class Busy:
+        def predict_tensors(self, _inputs):
+            raise BatchTimeoutError("internal details")
+
+    service.model = Busy()
+    with TestClient(create_app(lambda: service)) as client:
+        response = client.post("/v1/score", json={"transaction_id": 1, "amount": 99})
+        assert response.status_code == 503
+        assert response.headers["retry-after"] == "1"
+        assert response.json()["type"] == "/problems/model-busy"
+        assert "model" in response.json()["detail"]
+        assert "internal details" not in response.text
+        assert not service.engine.is_observed(1)
+
+
+def test_corrupt_redis_key_is_a_store_problem_and_writes_nothing(make_service):
+    service = make_service()
+    service.engine.client.set("fraudlens:hist:user_key:a", "bad")
+    with TestClient(create_app(lambda: service)) as client:
+        response = client.post(
+            "/v1/score", json={"transaction_id": 1, "amount": 10, "user_key": "a"}
+        )
+        assert response.status_code == 503
+        assert response.json()["type"] == "/problems/feature-store-unavailable"
+        assert "WRONGTYPE" not in response.text
+        assert not service.engine.is_observed(1)
+
+
+def test_app_closes_batch_worker(make_service):
+    service = make_service()
+    batcher = MicroBatcher(service.model)
+    service.model = batcher
+    with TestClient(create_app(lambda: service)):
+        service.warm_up()
+    with pytest.raises(RuntimeError, match="closed"):
+        service.warm_up()

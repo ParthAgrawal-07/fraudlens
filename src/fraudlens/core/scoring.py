@@ -34,6 +34,7 @@ from typing import Any
 import numpy as np
 
 from fraudlens.core.abtest import CONTROL, TREATMENT, Arm, assign_arm
+from fraudlens.core.batching import MicroBatcher
 from fraudlens.core.ensemble import Decision
 from fraudlens.core.explain import Reason, top_reasons
 from fraudlens.core.features import OutOfOrderEventError, ServingFeatureEngine
@@ -53,6 +54,10 @@ REASON_ALIASES: Mapping[str, str] = {"log_amount": "amount"}
 REQUIRED = ("transaction_id", "amount")
 
 log = logging.getLogger(__name__)
+
+
+class InvalidPredictionError(ArithmeticError):
+    """The model failed to produce one valid payment probability."""
 
 
 class InvalidTransactionError(ValueError):
@@ -110,6 +115,7 @@ class ScoringService:
         self.demo_seeded = False
         #: FL-24: the v2 serving optimizations this service was built with (empty is v1).
         self.optimizations = optimizations
+        self._numeric = tuple(dict.fromkeys(("amount", *bundle.raw_numeric)))
         self._columns = {
             "amount",
             EVENT_TIME,
@@ -148,6 +154,12 @@ class ScoringService:
         """The model is loaded (it is, once constructed) and the feature store answers."""
         return self.engine.ping()
 
+    def close(self) -> None:
+        """Stop any batch workers owned by this service."""
+        for model in (self.model, self.candidate):
+            if isinstance(model, MicroBatcher):
+                model.close()
+
     def warm_up(self) -> None:
         """Run every model once on an empty request, so the first real one is not slow.
 
@@ -157,7 +169,7 @@ class ScoringService:
         event = self._event({"transaction_id": 0, "amount": 1.0})
         features: dict[str, float | None] = {spec.name: None for spec in self.engine.specs}
         encoded = self.encoder.encode([], event, features, to_micros(event[EVENT_TIME]))
-        self.model.predict_tensors(encoded.inputs)
+        _probability(self.model.predict_tensors(encoded.inputs), self.bundle.policy)
         if self.candidate is not None:
             self._challenger(encoded.inputs)
         self.bundle.surrogate.contributions(encoded.current_numeric, encoded.current_categorical)
@@ -166,10 +178,7 @@ class ScoringService:
         if self.candidate is None or time.monotonic() < self._retry_at:
             return None
         try:
-            result = _finite(self.candidate.predict_tensors(inputs)[0])
-            if self.candidate_policy:
-                return float(self.candidate_policy.apply([result])[0])
-            return result
+            return _probability(self.candidate.predict_tensors(inputs), self.candidate_policy)
         except Exception:
             self._retry_at = time.monotonic() + 30
             log.exception("candidate unavailable, using champion")
@@ -218,9 +227,7 @@ class ScoringService:
         read = time.perf_counter()
 
         encoded = self.encoder.encode(history, event, features, t_us)
-        probability = _finite(self.model.predict_tensors(encoded.inputs)[0])
-        if self.bundle.policy:
-            probability = float(self.bundle.policy.apply([probability])[0])
+        probability = _probability(self.model.predict_tensors(encoded.inputs), self.bundle.policy)
         bands = self.bundle.bands
         arm: Arm = CONTROL
         shadow: float | None = None
@@ -270,15 +277,19 @@ class ScoringService:
             timings["monitor"] = (time.perf_counter() - done) * 1000
         return result
 
-    def label(self, transaction_id: int, is_fraud: bool) -> bool:
+    def label(
+        self, transaction_id: int, is_fraud: bool, *, labelled_at: datetime | None = None
+    ) -> bool:
         """Record a confirmed label. False when the transaction already had one.
 
-        The label counts for later transactions once ``label_delay`` has passed after the
-        labelled transaction's own time, the rule training used, however early it arrives.
+        The label counts strictly after the configured delay and confirmation time.
+        Offline replays without a confirmation timestamp use only the training delay.
         Raises :class:`~fraudlens.core.features.UnknownTransactionError` for an id that
         was never scored.
         """
-        return self.engine.observe_label(int(transaction_id), bool(is_fraud))
+        return self.engine.observe_label(
+            int(transaction_id), bool(is_fraud), labelled_at=labelled_at
+        )
 
     # ------------------------------------------------------------------ helpers
 
@@ -317,6 +328,28 @@ class ScoringService:
             self.score_log_failures += 1
             log.warning("could not write the score log", exc_info=True)
 
+    def _validate_numbers(self, event: Mapping[str, Any]) -> None:
+        for column in self._numeric:
+            value = event.get(column)
+            if value is None:
+                continue
+            if isinstance(value, bool) or not isinstance(value, int | float):
+                msg = f"{column} must be a number"
+                raise InvalidTransactionError(msg)
+            try:
+                number = float(value)
+            except OverflowError as error:
+                raise InvalidTransactionError(f"{column} is too large") from error
+            if not math.isfinite(number):
+                msg = f"{column} must be finite"
+                raise InvalidTransactionError(msg)
+        # Redis keeps running sums of squares. Reject overflow before writing history.
+        if not math.isfinite(float(event["amount"]) * float(event["amount"])):
+            raise InvalidTransactionError("amount is too large")
+        if float(event["amount"]) < 0:
+            msg = "amount must not be negative"
+            raise InvalidTransactionError(msg)
+
     def _event(self, transaction: Mapping[str, Any]) -> dict[str, Any]:
         for name in REQUIRED:
             if transaction.get(name) is None:
@@ -327,19 +360,7 @@ class ScoringService:
         if isinstance(txn, bool) or not isinstance(txn, int) or txn < 0:
             msg = "transaction_id must be a non-negative integer"
             raise InvalidTransactionError(msg)
-        for column in (*self.bundle.raw_numeric, "amount"):
-            value = event.get(column)
-            if value is None:
-                continue
-            if isinstance(value, bool) or not isinstance(value, int | float):
-                msg = f"{column} must be a number"
-                raise InvalidTransactionError(msg)
-            if not math.isfinite(float(value)):
-                msg = f"{column} must be finite"
-                raise InvalidTransactionError(msg)
-        if float(event["amount"]) < 0:
-            msg = "amount must not be negative"
-            raise InvalidTransactionError(msg)
+        self._validate_numbers(event)
         for column in self.bundle.categorical:
             value = event.get(column)
             if value is not None and not isinstance(value, str):
@@ -361,19 +382,21 @@ class ScoringService:
         for name, value in zip(self._names, contributions.tolist(), strict=True):
             target = REASON_ALIASES.get(name, name)
             merged[target] = merged.get(target, 0.0) + float(value)
+        if not all(map(math.isfinite, merged.values())):
+            raise InvalidPredictionError("invalid explanation contribution")
         names = list(merged)
         values = [row.get(name) for name in names]
         return top_reasons(names, values, [merged[n] for n in names])
 
 
-def _finite(value: object) -> float:
-    number = float(value)  # type: ignore[arg-type]
-    if not math.isfinite(number):
-        msg = "the model returned a non-finite score"
-        raise ArithmeticError(msg)
-    if not 0 <= number <= 1:
-        raise ArithmeticError("probability outside [0,1]")
-    return number
+def _probability(scores: np.ndarray[Any, Any], policy: StudentPolicy | None) -> float:
+    raw = np.asarray(scores)
+    if raw.shape != (1,) or raw.dtype.kind not in "fiu" or not 0 <= raw[0] <= 1:
+        raise InvalidPredictionError("expected one probability in [0, 1]")
+    probability = float(policy.apply(raw)[0] if policy else raw[0])
+    if not 0 <= probability <= 1:
+        raise InvalidPredictionError("invalid calibrated probability")
+    return probability
 
 
 def _key(value: object) -> str | None:
