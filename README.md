@@ -144,6 +144,7 @@ the real-data numbers are still to be filled.
 | [0019](docs/adr/0019-serving-policy-and-rollout.md) | Bind the decision policy to the model that serves it |
 | [0020](docs/adr/0020-onnx-optimization-and-int8.md) | Offline ONNX optimization and an INT8 copy behind a quality gate |
 | [0021](docs/adr/0021-micro-batching.md) | Micro-batching built and tested, off in v2 |
+| [0022](docs/adr/0022-label-confirmation.md) | Respect late confirmations when scoring historical payments |
 
 ## Testing strategy
 
@@ -309,8 +310,15 @@ calls made after scoring.
 `transaction_id`, `amount`, the entity keys and any feature columns; `event_time` is
 optional and defaults to now) and returns the fraud probability, the decision (approve,
 review or block), the top three reasons, the model version and a request ID.
-`POST /v1/labels` records a confirmed label. `/health`, `/ready` and `/metrics`
-(Prometheus) are for operations. Errors are RFC 9457 problem details.
+`POST /v1/labels` records a confirmed label. Its first confirmation becomes visible to
+payments strictly after both `labelled_at` and the original event time plus the model's
+label delay ([ADR 0022](docs/adr/0022-label-confirmation.md)). Send timestamps in UTC.
+
+`/health`, `/ready` and `/metrics` (Prometheus) are for operations. Errors use RFC 9457
+problem details. A 503 distinguishes model congestion (`model-busy`), unusable output
+(`invalid-prediction`) and feature store failure (`feature-store-unavailable`). Respect
+`Retry-After` and reuse the original transaction ID when retrying. A 409 for a duplicate
+means the transaction was already recorded.
 
 ```bash
 make bundle                      # student, encoders and reason surrogate -> bundle/
@@ -321,7 +329,10 @@ docker compose up --build        # the API image (no training dependencies) with
 make load-test                   # Locust at increasing rates -> docs/perf/v1-load.md
 ```
 
-Open `/` to submit demo payments and inspect risk, approximate reasons, latency and JSON.
+Open `/` to submit synthetic payments, inspect risk and compare the last five successful
+requests in the tab. Reset clears the form and assessment. Reloading also clears the
+local list. Both actions leave shared Redis history intact. The generated curl example
+shows the entity keys and categorical inputs used by the form.
 The champion's ridge surrogate explains each score. The response identifies it in
 `explanation_model` and marks candidate failures in `candidate_failed`.
 See `reports/bundle.md` for surrogate fidelity and the measured policy rates.

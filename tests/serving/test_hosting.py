@@ -155,3 +155,19 @@ def test_probe_reports_a_failed_ready(make_service: ServiceFactory) -> None:
         pytest.raises(TimeoutError),
     ):
         probe.wait_ready(client, timeout_s=0.3, pause_s=0.05)
+
+
+def test_demo_history_carries_model_inputs() -> None:
+    for row in demo_transactions(FixedClock().now()):
+        assert row["product_cd"] == row["product_key"]
+        assert row["p_email_domain"] == row["merchant_key"]
+
+
+def test_landing_inlines_assets_and_escapes_the_model_name() -> None:
+    page = landing_page("</code><script>test()</script>")
+    assert "<script>test()" not in page
+    assert "__SCRIPT__" not in page
+    assert "__STYLE__" not in page
+    assert 'fetch("/v1/score"' in page
+    assert "product_cd:" in page
+    assert "device_type:" in page
