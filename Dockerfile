@@ -29,6 +29,8 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 
 FROM ${PYTHON_IMAGE}
 ARG BUNDLE=bundle
+# FL-79: the git commit this image was built from; /health reports it as "build".
+ARG GIT_SHA=""
 RUN groupadd --system --gid 10001 fraudlens \
     && useradd --system --uid 10001 --gid fraudlens --no-create-home --shell /usr/sbin/nologin fraudlens
 COPY --from=build /opt/venv /opt/venv
@@ -38,6 +40,7 @@ ENV PATH=/opt/venv/bin:$PATH \
     PYTHONUNBUFFERED=1 \
     FRAUDLENS_BUNDLE_DIR=/app/bundle \
     FRAUDLENS_REDIS_URL=redis://redis:6379/0 \
+    FRAUDLENS_BUILD_SHA=${GIT_SHA} \
     OMP_NUM_THREADS=1
 WORKDIR /app
 USER 10001:10001

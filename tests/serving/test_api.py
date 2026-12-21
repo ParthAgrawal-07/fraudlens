@@ -200,6 +200,12 @@ async def test_health_ready_and_metrics(client: httpx.AsyncClient) -> None:
     assert 'fraudlens_model_info{data_version="' in metrics
 
 
+async def test_health_reports_the_build_commit(make_service: ServiceFactory) -> None:
+    """FL-79: the deploy workflow reads /health to see which commit is live."""
+    async for client in _client(create_app(make_service, build="4df444e")):
+        assert (await client.get("/health")).json() == {"status": "ok", "build": "4df444e"}
+
+
 class _Down:
     """Wraps a service whose feature store has gone away."""
 

@@ -102,10 +102,11 @@ def create_app(
     max_body_bytes: int = MAX_BODY_BYTES,
     audit: AuditLog | None = None,
     cases: CaseStore | None = None,
+    build: str | None = None,
 ) -> FastAPI:
     """The API. ``access`` (FL-72) sets authentication, roles and rate limits; None, as in
     most tests, is open access with no limit. ``audit`` (FL-73) records labels and refused
-    requests."""
+    requests. ``build`` (FL-79) is the git commit /health reports."""
     metrics = ApiMetrics()
     guard = Guard(access or AccessPolicy(rate_per_minute=0))
 
@@ -234,7 +235,7 @@ def create_app(
             )
         )
 
-    _add_ops_routes(app, guard, metrics)
+    _add_ops_routes(app, guard, metrics, build)
     _add_audit_route(app, guard, audit)
     add_investigation_routes(app, guard, cases, audit_record)
 
@@ -246,11 +247,14 @@ def create_app(
     return app
 
 
-def _add_ops_routes(app: FastAPI, guard: Guard, metrics: ApiMetrics) -> None:
-    @app.get("/health", response_model=HealthOut)
+def _add_ops_routes(
+    app: FastAPI, guard: Guard, metrics: ApiMetrics, build: str | None = None
+) -> None:
+    @app.get("/health", response_model=HealthOut, response_model_exclude_none=True)
     def health() -> HealthOut:
-        """Liveness: the process answers. Says nothing about the model or Redis."""
-        return HealthOut(status="ok")
+        """Liveness: the process answers. Says nothing about the model or Redis. ``build``
+        is the git commit of the image, when it was built with one (FL-79)."""
+        return HealthOut(status="ok", build=build or None)
 
     @app.get("/ready", response_model=ReadyOut, responses={503: {"model": ReadyOut}})
     def ready(request: Request) -> Any:

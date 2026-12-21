@@ -150,6 +150,7 @@ the real-data numbers are still to be filled.
 | [0025](docs/adr/0025-fresh-data-evaluation-and-student-recall.md) | Fresh-data evaluation and the student's recall gap |
 | [0026](docs/adr/0026-analyst-cases-and-feedback.md) | Analyst investigation: search, trends, cases and feedback |
 | [0027](docs/adr/0027-direct-explanations-and-browser-tests.md) | Direct explanations by occlusion, and browser regression tests |
+| [0028](docs/adr/0028-deploy-on-merge-to-main.md) | Deploy every passing push to main |
 
 ## Testing strategy
 
@@ -459,21 +460,39 @@ The demo customers (`demo-regular`, `demo-big-spender`, `demo-burst`) get a shor
 invented past whenever the API starts with `FRAUDLENS_SEED_DEMO=true`, so their scores read
 real online features ([core/demo.py](src/fraudlens/core/demo.py)).
 
-How it is deployed ([ADR-0018](docs/adr/0018-hosting-on-render.md)): `render.yaml` is a
-Render Blueprint with the API (image from GHCR, health check `/ready`) and a free Key Value
-for online features, both on the free plan. A GitHub release ships a model:
+How it is deployed ([ADR-0018](docs/adr/0018-hosting-on-render.md),
+[ADR-0028](docs/adr/0028-deploy-on-merge-to-main.md)): `render.yaml` is a Render Blueprint
+with the API (image from GHCR, health check `/ready`) and a free Key Value for online
+features, both on the free plan.
+
+- **Every passing push to `main` deploys.** When CI passes on `main`,
+  [`deploy.yml`](.github/workflows/deploy.yml) builds the image from that commit with the
+  newest release's model bundle, smoke-tests it (open, and with auth on), pushes
+  `ghcr.io/<owner>/fraudlens-api:main-<sha>` and `:latest`, calls the Render deploy hook,
+  waits until `/health` reports the commit, and fails if `/v1/audit` answers without a key.
+- **A GitHub release ships a new model** (and its code) the same way:
 
 ```bash
-make bundle && make release-bundle               # -> build/fraudlens-bundle.tar.gz
+make bundle && make optimize-onnx && make release-bundle   # -> build/fraudlens-bundle.tar.gz
 gh release create v0.5.0 build/fraudlens-bundle.tar.gz --title v0.5.0 --notes "..."
-# .github/workflows/release.yml builds and smoke-tests the image, pushes
-# ghcr.io/<owner>/fraudlens-api:v0.5.0 and :latest, and calls the Render deploy hook
+# .github/workflows/release.yml: image ghcr.io/<owner>/fraudlens-api:v0.5.0 and :latest
 make probe PROBE_URL=https://fraudlens-api-qbh2.onrender.com   # cold start, p50/p99 -> reports/render_probe.md
 ```
 
-First-time setup, once: make the `fraudlens-api` package on GHCR public, create the
-Blueprint from `render.yaml` in the Render dashboard (free plans), and save the API
-service's deploy hook URL as the `RENDER_DEPLOY_HOOK_URL` repository secret.
+First-time setup, once, in this order:
+
+1. Make the `fraudlens-api` package on GHCR public and create the Blueprint from
+   `render.yaml` in the Render dashboard (free plans).
+2. Turn authentication on in the Render service's environment
+   ([ADR-0023](docs/adr/0023-api-keys-roles-and-rate-limits.md)): `FRAUDLENS_API_KEYS`
+   (entries from `make api-key`), `FRAUDLENS_AUTH_REQUIRED=true` and
+   `FRAUDLENS_TRUST_PROXY_HEADERS=true`. Give the demo page's visitors a `scorer` key, or
+   expect the form to ask for one.
+3. Save the API service's deploy hook URL as the `RENDER_DEPLOY_HOOK_URL` repository
+   secret. Until it is set, both workflows only push the image. If the service has another
+   address, set it as the `RENDER_SERVICE_URL` repository variable.
+
+`GET /health` reports `build`, the commit the running image was built from.
 
 ## Replay and drift injection
 
@@ -539,7 +558,8 @@ Restart without candidate settings after promotion. See
 |---|---|---|---|
 | Every pull request and push to `main`, under 10 minutes | [`ci.yml`](.github/workflows/ci.yml) | `make check` (ruff, format, mypy --strict, import rules, unit, data-validation, behavioural, ONNX parity and API tests); pre-commit; Mermaid diagrams; the whole pipeline on the fixture (train, ensemble, student with parity check, skew through a Redis service, bundle), the API scoring a transaction, and the image building | Fast enough to wait for, and catches anything that breaks the code, the pipeline or the image |
 | Every night and on demand | [`nightly.yml`](.github/workflows/nightly.yml) | the 5,000-row skew test through a Testcontainers Redis; a retrain smoke run (`scripts/smoke_retrain.sh`: attack replay, drift report, retrain, A/B replay and analysis); a 60-second Locust run against the API container. Results go to the run summary and as artifacts | Each takes minutes or needs Docker; a nightly failure is caught within a day without slowing every PR |
-| A published GitHub release | [`release.yml`](.github/workflows/release.yml) | builds, smoke-tests and pushes the API image with the release's bundle, then deploys it to Render | Deploys are deliberate (ADR-0018) |
+| CI passing on a push to `main` | [`deploy.yml`](.github/workflows/deploy.yml) | builds the API image from the commit with the newest release's bundle, smoke-tests it (open and with auth on), pushes it, deploys it to Render and checks `/health` and auth on the live service | Merged work goes live without waiting for a release (ADR-0028) |
+| A published GitHub release | [`release.yml`](.github/workflows/release.yml) | the same, with the release's code and bundle | A new model ships as a release (ADR-0018) |
 | By hand, with the real data | `make test-slow` | behavioural tests on the registered real model | Needs the Kaggle data, which CI never downloads |
 
 No test touches the internet: `tests/conftest.py` makes any connection to a public address,

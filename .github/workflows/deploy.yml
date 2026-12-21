@@ -1,0 +1,113 @@
+name: Deploy main
+
+# FL-79 (ADR-0028): continuous deployment. Every push to main whose CI run passes is built
+# into the API image (code at that commit + the model bundle of the newest GitHub
+# release), smoke-tested, pushed to GHCR and handed to Render's deploy hook. The run then
+# waits until the service's /health reports the commit and checks that the investigation
+# endpoints refuse calls without a key.
+#
+# Nothing reaches Render until the RENDER_DEPLOY_HOOK_URL secret is set; until then the
+# image is only pushed. Set the Render auth variables first (ADR-0023, README "Deploy").
+# Releases (release.yml) still deploy their own tag; both share one queue.
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      bundle_tag:
+        description: "Release whose model bundle to ship (latest: the newest release)"
+        required: false
+        default: latest
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: render-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: build, smoke-test, push and deploy main
+    # Only CI runs for pushes to main that passed; a manual run only from main.
+    if: >-
+      (github.event_name == 'workflow_run'
+        && github.event.workflow_run.conclusion == 'success'
+        && github.event.workflow_run.event == 'push'
+        && github.event.workflow_run.head_branch == 'main')
+      || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+      SERVICE_URL: ${{ vars.RENDER_SERVICE_URL || 'https://fraudlens-api-qbh2.onrender.com' }}
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 3s --health-retries 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.SHA }}
+
+      - name: Skip when a newer commit is already on main
+        id: fresh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tip=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          if [ "$tip" != "$SHA" ]; then
+            echo "main has moved on to $tip; its own CI run deploys it." | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "deploy=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Image name (GHCR needs lower case) and tag
+        if: steps.fresh.outputs.deploy == 'true'
+        run: |
+          echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/fraudlens-api" >> "$GITHUB_ENV"
+          echo "TAG=main-${SHA::12}" >> "$GITHUB_ENV"
+
+      - name: Download the model bundle of the newest release
+        if: steps.fresh.outputs.deploy == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bundle_tag=$(scripts/deploy/fetch_bundle.sh "${{ inputs.bundle_tag || 'latest' }}" | tail -1)
+          echo "Model bundle from release $bundle_tag." | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Build the image
+        if: steps.fresh.outputs.deploy == 'true'
+        run: docker build --build-arg BUNDLE=build/bundle --build-arg GIT_SHA="$SHA" -t "$IMAGE:$TAG" -t "$IMAGE:latest" .
+
+      - name: Smoke test (open and with auth on)
+        if: steps.fresh.outputs.deploy == 'true'
+        run: scripts/deploy/smoke_image.sh "$IMAGE:$TAG" build/bundle
+
+      - uses: docker/login-action@v3
+        if: steps.fresh.outputs.deploy == 'true'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Push to GHCR
+        if: steps.fresh.outputs.deploy == 'true'
+        # :latest follows what is deployed, so a manual redeploy in Render keeps this build.
+        run: |
+          docker push "$IMAGE:$TAG"
+          docker push "$IMAGE:latest"
+
+      - name: Deploy to Render and check it (skipped when RENDER_DEPLOY_HOOK_URL is not set)
+        if: steps.fresh.outputs.deploy == 'true'
+        env:
+          RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+        run: scripts/deploy/render_deploy.sh "$IMAGE:$TAG" "$SERVICE_URL" "$SHA"

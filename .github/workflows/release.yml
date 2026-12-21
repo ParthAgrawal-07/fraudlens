@@ -6,7 +6,11 @@ name: Release image
 # 2. gh release create v0.5.0 build/fraudlens-bundle.tar.gz --title v0.5.0 --notes "..."
 # 3. This workflow builds the image from the code at the tag with that bundle baked in,
 #    smoke-tests it against Redis, pushes ghcr.io/<owner>/fraudlens-api:<tag> and :latest,
-#    then calls the Render deploy hook if the RENDER_DEPLOY_HOOK_URL secret is set.
+#    then calls the Render deploy hook if the RENDER_DEPLOY_HOOK_URL secret is set and
+#    checks that the service reports the tag's commit with auth on.
+#
+# Every passing push to main also deploys, with the newest release's bundle (deploy.yml,
+# FL-79, ADR-0028). Both workflows share the render-deploy queue.
 
 on:
   release:
@@ -22,16 +26,17 @@ permissions:
   packages: write
 
 concurrency:
-  group: release
+  group: render-deploy
   cancel-in-progress: false
 
 jobs:
   image:
     name: build, smoke-test, push and deploy the API image
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
     env:
       TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      SERVICE_URL: ${{ vars.RENDER_SERVICE_URL || 'https://fraudlens-api-qbh2.onrender.com' }}
     services:
       redis:
         image: redis:7-alpine
@@ -44,56 +49,26 @@ jobs:
         with:
           ref: ${{ env.TAG }}
 
+      # The deploy scripts come from this workflow's own commit, so an older tag can be
+      # shipped again with them (FL-79).
+      - uses: actions/checkout@v5
+        with:
+          path: .deploy
+          sparse-checkout: scripts/deploy
+
       - name: Image name (GHCR needs lower case)
         run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/fraudlens-api" >> "$GITHUB_ENV"
 
       - name: Download the bundle attached to the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          mkdir -p build/bundle
-          gh release download "$TAG" --pattern fraudlens-bundle.tar.gz --dir build
-          # Refuse absolute paths and parent-directory entries before unpacking.
-          if tar -tzf build/fraudlens-bundle.tar.gz | grep -Eq '(^/|(^|/)\.\.(/|$))'; then
-            echo "::error::the bundle archive has unsafe paths"; exit 1
-          fi
-          tar -xzf build/fraudlens-bundle.tar.gz -C build/bundle --no-same-owner
-          test -f build/bundle/bundle.json && test -f build/bundle/student.onnx
-          test -f build/bundle/optimized/manifest.json  # make optimize-onnx before make release-bundle
-          python3 -c "import json; b = json.load(open('build/bundle/bundle.json')); print(json.dumps({k: b.get(k) for k in ('model_name', 'model_version', 'data_version')}))"
+        run: .deploy/scripts/deploy/fetch_bundle.sh "$TAG"
 
       - name: Build the image
-        run: docker build --build-arg BUNDLE=build/bundle -t "$IMAGE:$TAG" -t "$IMAGE:latest" .
+        run: docker build --build-arg BUNDLE=build/bundle --build-arg GIT_SHA="$(git rev-parse HEAD)" -t "$IMAGE:$TAG" -t "$IMAGE:latest" .
 
-      - name: Smoke test (seeded demo customer, landing page), size and memory
-        run: |
-          # v2 as render.yaml runs it (FL-28): the optimized graph, plus INT8 when its gate kept it.
-          # 200 back-to-back scores from one address exceed the default rate limit (FL-72).
-          opts=$(python3 -c "import json; m = json.load(open('build/bundle/optimized/manifest.json')); print('onnx_opt,int8' if m['int8']['kept'] else 'onnx_opt')")
-          docker run -d --name api --network host \
-            -e PORT=8000 -e FRAUDLENS_REDIS_URL=redis://localhost:6379/0 -e FRAUDLENS_SEED_DEMO=true \
-            -e FRAUDLENS_RATE_LIMIT_PER_MINUTE=0 \
-            -e FRAUDLENS_OPTIMIZATIONS="$opts" "$IMAGE:$TAG"
-          started=$(date +%s.%N)
-          for _ in $(seq 60); do curl -fsS localhost:8000/ready > /dev/null && break; sleep 0.5; done
-          ready=$(date +%s.%N)
-          curl -fsS localhost:8000/ready
-          curl -fsS localhost:8000/ | grep -q "<h1>FraudLens</h1>"
-          for i in $(seq 200); do
-            curl -fsS -o /dev/null -X POST localhost:8000/v1/score -H 'content-type: application/json' \
-              -d "{\"transaction_id\": $((1000000000 + i)), \"amount\": 49.5, \"user_key\": \"demo-regular\"}"
-          done
-          {
-            echo "### API image $TAG"
-            echo ""
-            echo "| Measure | Value |"
-            echo "|---|---|"
-            echo "| Image size | $(docker image inspect "$IMAGE:$TAG" --format '{{.Size}}' | awk '{printf "%.0f MB", $1 / 1e6}') |"
-            echo "| Container start to /ready (warm runner) | $(python3 -c "print(f'{$ready - $started:.1f} s')") |"
-            echo "| Memory after 200 scores | $(docker stats --no-stream --format '{{.MemUsage}}' api) |"
-          } >> "$GITHUB_STEP_SUMMARY"
-          docker logs api 2>&1 | tail -20
-          docker rm -f api
+      - name: Smoke test (open and with auth on), size and memory
+        run: .deploy/scripts/deploy/smoke_image.sh "$IMAGE:$TAG" build/bundle
 
       - uses: docker/login-action@v3
         with:
@@ -106,14 +81,11 @@ jobs:
           docker push "$IMAGE:$TAG"
           docker push "$IMAGE:latest"
 
-      - name: Deploy to Render (skipped when RENDER_DEPLOY_HOOK_URL is not set)
+      - name: Deploy to Render and check it (skipped when RENDER_DEPLOY_HOOK_URL is not set)
         env:
-          HOOK: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+          RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
         run: |
-          if [ -z "$HOOK" ]; then
-            echo "RENDER_DEPLOY_HOOK_URL is not set; pushed the image only." | tee -a "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          image=$(python3 -c "import os, urllib.parse; print(urllib.parse.quote(os.environ['IMAGE'] + ':' + os.environ['TAG'], safe=''))")
-          curl -fsS -X POST "${HOOK}&imgURL=${image}" > /dev/null
-          echo "Asked Render to deploy $IMAGE:$TAG." | tee -a "$GITHUB_STEP_SUMMARY"
+          # Images from tags before FL-79 do not report their commit on /health: no check.
+          build=""
+          if grep -q '^ARG GIT_SHA' Dockerfile; then build=$(git rev-parse HEAD); fi
+          .deploy/scripts/deploy/render_deploy.sh "$IMAGE:$TAG" "$SERVICE_URL" "$build"
