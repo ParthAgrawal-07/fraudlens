@@ -134,6 +134,8 @@ def build_scoring_service(
     """The FL-18 scoring service: the bundle at ``FRAUDLENS_BUNDLE_DIR``, its student in ONNX
     Runtime, the Redis online features (with the bundle's feature config), the clock and
     the FL-20 score log."""
+    if settings.explanations == "direct" and settings.uses("microbatch"):
+        raise ValueError("direct explanations score a batch per request; turn off microbatch")
     bundle = ServingBundle.load(settings.bundle_dir)
     if bundle.policy and (
         bundle.policy.block_fpr > settings.max_block_fpr
@@ -160,6 +162,7 @@ def build_scoring_service(
         treatment_share=settings.ab_treatment_share if candidate is not None else 0.0,
         ab_salt=settings.ab_salt,
         optimizations=settings.optimizations,
+        explanations=settings.explanations,
     )
 
 

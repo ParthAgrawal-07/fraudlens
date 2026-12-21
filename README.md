@@ -149,6 +149,7 @@ the real-data numbers are still to be filled.
 | [0024](docs/adr/0024-redis-resilience-audit-and-retention.md) | Redis failover, circuit breaking, an audit trail and retention |
 | [0025](docs/adr/0025-fresh-data-evaluation-and-student-recall.md) | Fresh-data evaluation and the student's recall gap |
 | [0026](docs/adr/0026-analyst-cases-and-feedback.md) | Analyst investigation: search, trends, cases and feedback |
+| [0027](docs/adr/0027-direct-explanations-and-browser-tests.md) | Direct explanations by occlusion, and browser regression tests |
 
 ## Testing strategy
 
@@ -163,6 +164,8 @@ the real-data numbers are still to be filled.
   1e-4; the optimized graph vs the export to 1e-5.
 - **API and serving**: contract tests, batching correctness, stale-bundle and
   stale-optimization refusals, the image serving v2 in CI.
+- **Browser**: Playwright drives the demo page and the analyst dashboard in Chromium at
+  phone and desktop widths (`make test-browser`, its own CI job).
 - **Load**: Locust steps nightly against the container, failing on errors, p99 over
   50 ms or throughput under 90% of target. The full matrix is under
   [Which checks run when](#which-checks-run-when).
@@ -340,6 +343,9 @@ shows the entity keys and categorical inputs used by the form.
 The champion's ridge surrogate explains each score. The response identifies it in
 `explanation_model` and marks candidate failures in `candidate_failed`.
 See `reports/bundle.md` for surrogate fidelity and the measured policy rates.
+With `FRAUDLENS_EXPLANATIONS=direct` the reasons are measured on the served model by
+occlusion instead, at the cost of one batched inference per request
+([ADR 0027](docs/adr/0027-direct-explanations-and-browser-tests.md)).
 
 The target is **50 ms p99**. The [recorded load test](docs/perf/v1-load.md) exceeded
 that target even at 25 requests/s. Nightly checks now fail on request errors, p99 over

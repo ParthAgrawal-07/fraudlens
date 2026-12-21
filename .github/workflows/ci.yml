@@ -60,6 +60,25 @@ jobs:
       - name: make docs-check
         run: make docs-check
 
+  browser:
+    name: browser regression (Playwright, Chromium)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.12"
+          enable-cache: true
+      - name: Install from the lock file
+        run: uv sync --frozen
+      - name: Install Chromium
+        run: uv run playwright install --with-deps chromium
+      - name: make test-browser
+        run: make test-browser
+        env:
+          FRAUDLENS_REQUIRE_BROWSER: "1"
+
   pipeline:
     name: pipeline smoke (synthetic data, no download)
     runs-on: ubuntu-latest

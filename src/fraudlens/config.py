@@ -5,7 +5,7 @@ Secrets are never fields here. The Kaggle client reads its own credentials from
 """
 
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
@@ -94,6 +94,9 @@ class Settings(BaseSettings):
     audit_retention_days: float = Field(default=365.0, gt=0)
     audit_maxlen: int = Field(default=100_000, ge=1)
     score_log_retention_days: float = Field(default=30.0, ge=0)
+    # FL-76 (ADR-0027): reasons from the bundle's linear surrogate (fast, approximate) or
+    # from occlusion on the served model itself (direct, one batched inference).
+    explanations: Literal["surrogate", "direct"] = "surrogate"
 
     @field_validator("optimizations", mode="before")
     @classmethod
