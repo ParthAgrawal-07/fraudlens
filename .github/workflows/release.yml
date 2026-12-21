@@ -67,10 +67,12 @@ jobs:
 
       - name: Smoke test (seeded demo customer, landing page), size and memory
         run: |
-          # v2 as render.yaml runs it (FL-28): the optimized graph, plus INT8 when its gate kept it
+          # v2 as render.yaml runs it (FL-28): the optimized graph, plus INT8 when its gate kept it.
+          # 200 back-to-back scores from one address exceed the default rate limit (FL-72).
           opts=$(python3 -c "import json; m = json.load(open('build/bundle/optimized/manifest.json')); print('onnx_opt,int8' if m['int8']['kept'] else 'onnx_opt')")
           docker run -d --name api --network host \
             -e PORT=8000 -e FRAUDLENS_REDIS_URL=redis://localhost:6379/0 -e FRAUDLENS_SEED_DEMO=true \
+            -e FRAUDLENS_RATE_LIMIT_PER_MINUTE=0 \
             -e FRAUDLENS_OPTIMIZATIONS="$opts" "$IMAGE:$TAG"
           started=$(date +%s.%N)
           for _ in $(seq 60); do curl -fsS localhost:8000/ready > /dev/null && break; sleep 0.5; done

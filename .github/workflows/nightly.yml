@@ -132,8 +132,11 @@ jobs:
       - name: Build and start the API image
         run: |
           docker build --build-arg BUNDLE=build/bundle -t fraudlens-api:nightly .
+          # The load test drives one client address well past the per-address limit (FL-72,
+          # ADR-0023), so the limiter is off here: this job measures scoring, not 429s.
           docker run -d --name api --network host -e PORT=8000 \
-            -e FRAUDLENS_REDIS_URL=redis://localhost:6379/0 fraudlens-api:nightly
+            -e FRAUDLENS_REDIS_URL=redis://localhost:6379/0 \
+            -e FRAUDLENS_RATE_LIMIT_PER_MINUTE=0 fraudlens-api:nightly
           for _ in $(seq 60); do curl -fsS localhost:8000/ready > /dev/null && break; sleep 1; done
           curl -fsS localhost:8000/ready
       - name: Locust for 60 seconds at 50 requests/second
