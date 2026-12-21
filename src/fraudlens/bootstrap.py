@@ -266,6 +266,7 @@ def build_app(settings: Settings | None = None) -> FastAPI:
         max_body_bytes=resolved.max_body_bytes,
         audit=build_audit_log(resolved),
         cases=build_case_store(resolved),
+        build=resolved.build_sha or None,
     )
 
 

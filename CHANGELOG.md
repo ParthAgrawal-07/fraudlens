@@ -26,6 +26,14 @@ follow [Semantic Versioning](https://semver.org/). Each story is a GitHub issue 
   Playwright browser regression tests for the demo and dashboard, with a CI job
   (FL-76, ADR-0027).
 
+### Delivery
+- Continuous deployment: when CI passes on a push to `main`, `deploy.yml` builds the API
+  image from the commit with the newest release's bundle, smoke-tests it with auth off
+  and on, pushes it, deploys it through the Render deploy hook and checks that the live
+  `/health` reports the commit and that `/v1/audit` refuses unkeyed calls. `/health`
+  reports `build`; the release workflow uses the same scripts in `scripts/deploy/`
+  (FL-79, ADR-0028).
+
 ## [1.0.0] - unreleased
 
 The first complete release: training, serving, monitoring and the launch material.

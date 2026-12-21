@@ -4,10 +4,13 @@
 # confirm the plan when you create the Blueprint. Switching the API to the paid Starter
 # instance for placement season is a manual change (plan: starter), not part of this file.
 #
-# The API runs the image that .github/workflows/release.yml builds from a GitHub release
-# (code at the release tag + the model bundle attached to the release) and pushes to
-# GHCR. Image-backed services do not redeploy on their own: the release workflow calls
-# the service's deploy hook (GitHub secret RENDER_DEPLOY_HOOK_URL) with the new tag.
+# The API runs an image from GHCR: .github/workflows/deploy.yml builds one for every
+# push to main that passes CI (code at the commit + the newest release's model bundle),
+# and .github/workflows/release.yml one for every GitHub release (FL-79, ADR-0028).
+# Image-backed services do not redeploy on their own: both workflows call the service's
+# deploy hook (GitHub secret RENDER_DEPLOY_HOOK_URL) with the new tag. Set the auth
+# variables (FRAUDLENS_API_KEYS, FRAUDLENS_AUTH_REQUIRED, FRAUDLENS_TRUST_PROXY_HEADERS)
+# in the dashboard; they are secrets or deployment choices, not part of this file.
 # No secrets live in this file.
 services:
   - type: web

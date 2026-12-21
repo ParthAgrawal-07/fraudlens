@@ -161,6 +161,7 @@ class AuditOut(BaseModel):
 
 class HealthOut(BaseModel):
     status: str
+    build: str | None = None  # FL-79: git commit of the image; left out when unknown
 
 
 class ReadyOut(BaseModel):

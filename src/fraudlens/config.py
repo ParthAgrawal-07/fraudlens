@@ -97,6 +97,9 @@ class Settings(BaseSettings):
     # FL-76 (ADR-0027): reasons from the bundle's linear surrogate (fast, approximate) or
     # from occlusion on the served model itself (direct, one batched inference).
     explanations: Literal["surrogate", "direct"] = "surrogate"
+    # FL-79 (ADR-0028): the git commit the image was built from, shown on /health so a
+    # deploy can be checked from outside. The Dockerfile sets it from --build-arg GIT_SHA.
+    build_sha: str = ""
 
     @field_validator("optimizations", mode="before")
     @classmethod
