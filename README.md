@@ -8,19 +8,28 @@ inside the payment: tens of milliseconds, from features that are current up to t
 customer's previous transaction, with a reason a reviewer can act on. FraudLens is that
 check, end to end: point-in-time features shared by training and serving, a model ladder
 from logistic regression to a Temporal Transformer written from scratch, a stacked
-ensemble distilled into a 0.6 ms ONNX model, a FastAPI scoring service on Redis, and a
-drift-to-retrain loop with shadow mode and A/B tests. It trains on the
+ensemble distilled into an ONNX model that scores a payment in about a millisecond, a
+FastAPI scoring service on Redis with API keys, rate limits and an audit trail, an
+analyst dashboard for searching payments and resolving cases, and a drift-to-retrain loop
+with shadow mode and A/B tests. It trains on the
 [IEEE-CIS](https://www.kaggle.com/competitions/ieee-fraud-detection) card-not-present
 e-commerce data, the largest public labelled payment-fraud dataset.
 
-**Live demo:** <!-- DEMO_URL --> [fraudlens-api-qbh2.onrender.com](https://fraudlens-api-qbh2.onrender.com) (Render free plan, v1.0.0; the first request after 15 idle minutes is slow while it wakes).
-Score a payment of the demo customer who usually spends small amounts:
+**Live demo:** <!-- DEMO_URL --> [fraudlens-api-qbh2.onrender.com](https://fraudlens-api-qbh2.onrender.com) (Render free plan, running the latest `main` that passed CI; the first request after 15 idle minutes is slow while it wakes).
+Anyone can open the page, but scoring needs an API key with the `scorer` role: ask the
+repository owner for one, then paste it into the form or send it with the request. This
+scores a payment of the demo customer who usually spends small amounts:
 
 ```bash
+export FRAUDLENS_API_KEY=...   # your key; never commit it
 curl -s https://fraudlens-api-qbh2.onrender.com/v1/score -H 'content-type: application/json' \
+  -H "authorization: Bearer $FRAUDLENS_API_KEY" \
   -d '{"transaction_id": 9000001, "amount": 2400, "user_key": "demo-regular", "product_cd": "W"}'
 # {"fraud_probability": ..., "decision": "approve|review|block", "reasons": [...], "model_version": ...}
 ```
+
+Use a new `transaction_id` for every payment: a repeated one gets 409. Without a valid key
+the answer is 401. More in [Live demo on Render](#live-demo-on-render).
 
 **Upgrading to bundle format 2** requires rebuilding the training artifacts and warming
 a fresh Redis namespace. See the [migration and rollback steps](docs/adr/0019-serving-policy-and-rollout.md).
@@ -49,7 +58,8 @@ flowchart LR
         specs[FeatureSpec list<br/>windows, z-score, rates, new-device]
     end
     subgraph serving["Serving path (FastAPI)"]
-        req[POST /v1/score] --> online[Redis engine<br/>one round trip]
+        req[POST /v1/score] --> guard[API key, role<br/>and rate limit]
+        guard --> online[Redis engine<br/>one round trip]
         online --> enc[encode history]
         enc --> onnx[ONNX Runtime]
         onnx --> policy[calibration +<br/>review/block bands]
@@ -57,6 +67,7 @@ flowchart LR
         reasons --> resp[decision]
         resp --> log[(score log)]
         log --> drift[drift job] --> retrain[retrain, shadow, A/B]
+        log --> dash[analyst dashboard<br/>search, trends, cases]
     end
     specs --> offline
     specs --> online
@@ -67,9 +78,14 @@ flowchart LR
 ## Results
 
 All on IEEE-CIS, split by time 70 / 15 / 15 with 7-day gaps. Validation has 56,669
-transactions (1,870 frauds); the test split was scored **once**, by the final ensemble
-(`reports/test_evaluation.json` records when). Headline metrics are PR-AUC and recall at
-a 1% false-positive rate, never accuracy ([ADR-0004](docs/adr/0004-metrics-and-cost-matrix.md)).
+transactions (1,870 frauds). Headline metrics are PR-AUC and recall at a 1% false-positive
+rate, never accuracy ([ADR-0004](docs/adr/0004-metrics-and-cost-matrix.md)).
+
+The ensemble has been scored on the test split **twice**. The first one reached only PR-AUC
+0.320, because its meta-model read a raw count that ran far outside the validation range
+([diagnosis](reports/diagnosis_test_drop.md)). The corrected ensemble
+([ADR-0014](docs/adr/0014-meta-model-without-raw-signals.md)) scored 0.556 on a recorded
+second read, so that figure is less untouched than a first read would be.
 
 | Model | Rows | PR-AUC | Recall at 1% FPR | CPU p50 per transaction |
 |---|---|---:|---:|---:|
@@ -79,16 +95,39 @@ a 1% false-positive rate, never accuracy ([ADR-0004](docs/adr/0004-metrics-and-c
 | GRU, 3 seeds | validation | 0.516 ± 0.009 | 44.5% | 1.4 ms |
 | Temporal Transformer, 3 seeds | validation | 0.462 ± 0.024 | 39.2% | 2.1 ms |
 | Ensemble (LightGBM + GRU, calibrated) | later half of validation | 0.619 | 52.9% | 37.4 ms |
-| **Ensemble** | **test, once** | **0.556** | **46.4%** | |
-| Distilled student, ONNX (what the API serves) | later half of validation | 0.513 | 44.9% | 0.60 ms |
+| **Ensemble** | **test, second read** | **0.556** | **46.4%** | |
+| Distilled student (version 2), ONNX | later half of validation | 0.513 | 44.9% | 0.60 ms |
+| Distilled student (version 3), ONNX | later half of validation | 0.532 | 46.8% | 1.02 ms |
+| **Distilled student (version 3), INT8: what the API serves** | later half of validation | **0.532** | **46.8%** | 1.25 ms |
 
 Sources: [docs/model_comparison.md](docs/model_comparison.md) (seeds, slices by history
 length and amount), [reports/final_test.md](reports/final_test.md),
 [reports/distillation.md](reports/distillation.md),
-[reports/model_comparison.md](reports/model_comparison.md). LightGBM leads every slice;
-the GRU beat the Transformer, so the ensemble stacks LightGBM with the GRU. The student
-gives up 0.11 PR-AUC against its teacher for a 62x faster answer. The
-[model card](docs/model_card.md) has the slices and limits.
+[reports/model_comparison.md](reports/model_comparison.md). The rows for student
+version 3 come from `optimized/manifest.json` in the bundle attached to
+[release v1.0.0](https://github.com/ParthAgrawal-07/fraudlens/releases/tag/v1.0.0); the
+committed reports still describe version 2. The two versions were timed in separate runs,
+so compare latencies only within a run.
+
+LightGBM leads every slice; the GRU beat the Transformer, so the ensemble stacks LightGBM
+with the GRU. The served student gives up 0.09 PR-AUC and 6 points of recall against its
+teacher. In the run that timed both, student version 2 answered 62 times faster than
+the ensemble. The [model card](docs/model_card.md) has the slices and limits.
+
+### Measured and not yet measured
+
+Every figure in the table above was measured on IEEE-CIS. These have not been run on the
+real data, or have no committed result, so this README quotes no figure for them:
+
+| What | How to run it | Real-data result |
+|---|---|---|
+| Logistic regression baseline | `make train-lr` | *not run yet* |
+| Student variants that aim to close the recall gap | `make student-sweep` | *not run yet* |
+| The served model on fresh, unseen rows | `make eval-fresh` | *not run yet* |
+| v1 vs v2 request latency and throughput | `make bench-compare` | *not run yet; the committed table uses the synthetic fixture* |
+| Drift, retraining and the A/B verdict | [the drift demo](docs/drift_demo.md) | *not run yet; the fixture run checks the wiring only* |
+| Behavioural tests on the registered model | `make test-slow` | *no committed result* |
+| Latency of the hosted demo | `make probe` | *no committed result* |
 
 ### v1 vs v2
 
@@ -96,18 +135,23 @@ v2 serves the offline-optimized ONNX graph and, when it keeps PR-AUC within one 
 dynamic INT8 copy ([ADR-0020](docs/adr/0020-onnx-optimization-and-int8.md)).
 `make bench-compare` produces the table (p50/p99, highest rate within 50 ms p99, model
 size, PR-AUC, recall at 1% FPR) in [docs/perf/bench-compare.md](docs/perf/bench-compare.md).
-The committed table is from the synthetic fixture until the real-data run is in; what
-that run showed:
+The committed table is still from the synthetic fixture. The INT8 gate itself has run on
+IEEE-CIS, for the released bundle:
 
-- The INT8 student file is about 5 times smaller (483 KB to 96 KB) with no decision
-  changed, but dynamic quantization makes one row slightly slower (0.15 to 0.21 ms).
+- INT8 passed: PR-AUC went from 0.5322 to 0.5317 with recall at 1% FPR unchanged, and 188 of
+  28,335 decisions changed. The file is 5 times smaller (583 KB to 116 KB), but one row is
+  slightly slower (1.02 to 1.25 ms at the median).
+
+On the fixture:
+
 - One row takes about 0.15 ms in ONNX Runtime within a 4 ms request; under load the
   [py-spy profile](docs/perf/v1-hotspots.md) splits busy samples between the model call
   (18%) and the Redis client (24%), the rest spread over Python. v2 does not move request latency;
   micro-batching concurrent model calls measured no gain and stays off
   ([ADR-0021](docs/adr/0021-micro-batching.md)). The throughput lever is more API
   workers, not a faster model.
-- `make features` runs 24% faster with 31% less peak memory and byte-identical output
+- `make features` runs 24% faster with 31% less peak memory and byte-identical output on a
+  300,000-row synthetic table
   ([docs/perf/features-speed.md](docs/perf/features-speed.md)).
 
 ### Drift demo
@@ -157,7 +201,7 @@ the real-data numbers are still to be filled.
 - **Unit and property tests** on CPU in seconds, on synthetic fixtures only; no test
   reaches the internet (`tests/conftest.py` fails any public connection).
 - **Leakage guards**: point-in-time checks on every feature, time-ordered splits, and a
-  test split that a guard file allows to be scored once.
+  guard file that refuses a second test evaluation unless it is asked for and recorded.
 - **Training-serving skew**: the same transactions replayed through Redis must give the
   offline features exactly (counts, flags) or within 1e-6.
 - **Model behaviour**: invariance (columns the model does not read never move the score)
@@ -165,6 +209,8 @@ the real-data numbers are still to be filled.
   1e-4; the optimized graph vs the export to 1e-5.
 - **API and serving**: contract tests, batching correctness, stale-bundle and
   stale-optimization refusals, the image serving v2 in CI.
+- **Security and resilience**: keys, roles, rate limits and lockouts; Redis outages, the
+  circuit breaker, a wiped store and the audit trail.
 - **Browser**: Playwright drives the demo page and the analyst dashboard in Chromium at
   phone and desktop widths (`make test-browser`, its own CI job).
 - **Load**: Locust steps nightly against the container, failing on errors, p99 over
@@ -228,8 +274,9 @@ into [reports/model_comparison.md](reports/model_comparison.md). See [the data p
 
 Every model trains on the train split and is judged once on validation through the same
 harness; each run is logged to MLflow and appends a `(val)` row to
-[reports/model_comparison.md](reports/model_comparison.md). The test split stays untouched
-until `make ensemble` scores it once.
+[reports/model_comparison.md](reports/model_comparison.md). Of these models only the
+ensemble is scored on the test split, and `make ensemble` refuses to do it again unless
+told to.
 
 - `make features`: point-in-time features (card history over 1 h / 24 h / 7 d, amount
   z-score, time since last, smoothed device and product fraud rates, new device and
@@ -337,13 +384,20 @@ docker compose up --build        # the API image (no training dependencies) with
 make load-test                   # Locust at increasing rates -> docs/perf/v1-load.md
 ```
 
+`make load-test` and `make replay` send no API key and go far past the default rate limit,
+so run them against a local API with authentication off and
+`FRAUDLENS_RATE_LIMIT_PER_MINUTE=0`. Docker Compose already sets both; `make serve` leaves
+the limit on.
+
 Open `/` to submit synthetic payments, inspect risk and compare the last five successful
 requests in the tab. Reset clears the form and assessment. Reloading also clears the
 local list. Both actions leave shared Redis history intact. The generated curl example
 shows the entity keys and categorical inputs used by the form.
 The champion's ridge surrogate explains each score. The response identifies it in
 `explanation_model` and marks candidate failures in `candidate_failed`.
-See `reports/bundle.md` for surrogate fidelity and the measured policy rates.
+[reports/bundle.md](reports/bundle.md) describes the bundle of student version 2. The
+released bundle (version 3) records an R² of 0.71 between the surrogate and the student's logit on
+validation, 2.9% of legitimate payments blocked and 1.8% of payments sent to review.
 With `FRAUDLENS_EXPLANATIONS=direct` the reasons are measured on the served model by
 occlusion instead, at the cost of one batched inference per request
 ([ADR 0027](docs/adr/0027-direct-explanations-and-browser-tests.md)).
@@ -356,10 +410,22 @@ The result in `reports/serving_comparison.json` excludes Redis and HTTP.
 
 ### Authentication and rate limits
 
-With `FRAUDLENS_AUTH_REQUIRED=true` every scoring, label and metrics request needs an API
-key ([ADR 0023](docs/adr/0023-api-keys-roles-and-rate-limits.md)). Keys have one role:
-`scorer`, `labeller`, `analyst`, `monitor` or `admin`. Only their SHA-256 hashes are
-configured.
+Authentication is off by default for local work and on in the live demo. With
+`FRAUDLENS_AUTH_REQUIRED=true` every `/v1` route and `/metrics` needs an API key
+([ADR 0023](docs/adr/0023-api-keys-roles-and-rate-limits.md)), sent as
+`Authorization: Bearer <key>` or `X-API-Key: <key>`. The pages at `/`, `/dashboard` and
+`/docs` still open without one, as do `/health` and `/ready`. Each key has one role:
+
+| Role | May |
+|---|---|
+| `scorer` | score payments |
+| `labeller` | record labels |
+| `analyst` | search payments, read trends, work cases and record labels (not score) |
+| `monitor` | read `/metrics` (or set `FRAUDLENS_PUBLIC_METRICS=true`) |
+| `admin` | everything, including the audit trail |
+
+Only the SHA-256 hashes of the keys are configured, so a lost key cannot be recovered,
+only replaced.
 
 ```bash
 make api-key KEY_ID=payments ROLE=scorer   # prints the key once and its entry
@@ -381,9 +447,10 @@ Open `/dashboard` for the risk trend, transaction search (by transaction, user, 
 decision and minimum risk) and cases ([ADR 0026](docs/adr/0026-analyst-cases-and-feedback.md)).
 An analyst opens a case on a scored payment, assigns it, adds notes and resolves it.
 Resolving as fraud or legitimate records the payment's label, so the verdict feeds the
-online fraud rates like a chargeback. The same actions are API routes:
-`GET /v1/transactions`, `GET /v1/trends`, `POST /v1/cases`, `GET /v1/cases` and
-`PATCH /v1/cases/{id}`.
+online fraud rates like a chargeback. With authentication on, the page asks for a key with
+the `analyst` or `admin` role and keeps it in that browser tab only. The same actions are
+API routes: `GET /v1/transactions`, `GET /v1/trends`, `POST /v1/cases`, `GET /v1/cases`,
+`GET /v1/cases/{id}` and `PATCH /v1/cases/{id}`.
 
 ### Redis failover, audit trail and retention
 
@@ -394,7 +461,7 @@ seconds rather than waiting for timeouts, and `/ready` closes the circuit when R
 answers again. If the store comes back empty, `/ready` counts the reset and re-seeds the
 demo customers ([ADR 0024](docs/adr/0024-redis-resilience-audit-and-retention.md)).
 
-Every label, every refused role and every invalid key goes to an audit trail that admins
+Every label, case change, refused role and invalid key goes to an audit trail that admins
 read at `GET /v1/audit?action=label&limit=50`. Audit entries are kept 365 days and score
 log entries 30 days.
 
@@ -420,7 +487,11 @@ v2 is `onnx_opt,int8` (`make bench-compare` uses it unless `BENCH_V2` says other
 (`reports/quantization.md`); run it after every `make bundle` or `make promote`. The API
 refuses to start with a named optimization it cannot honour.
 
+The benchmarks start their own API, which keeps the default rate limit unless you turn it
+off first:
+
 ```bash
+export FRAUDLENS_RATE_LIMIT_PER_MINUTE=0           # for bench-compare and profile
 make optimize-onnx                                 # after make bundle
 make bench-compare                                 # v1 and v2 with every optimization
 make bench-compare BENCH_MODES=v1                  # the baseline alone
@@ -429,8 +500,10 @@ make bench-compare BENCH_V2=onnx_opt BENCH_SECONDS=30
 
 ## Fresh-data evaluation and student variants
 
-The student trails the ensemble by 8 points of recall at 1% FPR. Two tools address it
-([ADR 0025](docs/adr/0025-fresh-data-evaluation-and-student-recall.md)):
+The served student trails the ensemble by 6 points of recall at 1% FPR (46.8% against
+52.9%; the gap was 8 points for student version 2). Two tools address it
+([ADR 0025](docs/adr/0025-fresh-data-evaluation-and-student-recall.md)). Neither has a
+real-data result yet:
 
 ```bash
 make student-sweep SWEEP_EPOCHS=10 DEVICE=cuda   # variants -> reports/student_sweep.md
@@ -445,14 +518,22 @@ promise. The sweep compares on late validation, so confirm its pick on fresh dat
 
 ## Live demo on Render
 
-Public URL: **https://fraudlens-api-qbh2.onrender.com** (v1.0.0, deployed 2026-12-19).
-The page at `/` has a form that scores a transaction for one of three demo customers,
-plus curl examples. The free instance sleeps after 15 minutes idle, so the first request
-after a pause is slow.
+Public URL: **https://fraudlens-api-qbh2.onrender.com**. It runs the latest commit on
+`main` that passed CI, with the model from the newest release (v1.0.0, student version 3).
+`GET /health` reports `build`, the commit that is live. The free instance sleeps after 15
+minutes idle, so the first request after a pause is slow.
+
+Authentication is on, so each part needs a key with the right
+[role](#authentication-and-rate-limits):
+
+- **`/`**: a form that scores a payment for one of three demo customers, plus a curl
+  example. The page opens for anyone; scoring needs a `scorer` key in its API key field.
+- **`/dashboard`**: opens for anyone, but shows data only with an `analyst` or `admin` key.
+- **`/v1/audit`**: `admin` only.
 
 ```bash
 curl -s -X POST https://fraudlens-api-qbh2.onrender.com/v1/score \
-  -H 'content-type: application/json' \
+  -H 'content-type: application/json' -H "authorization: Bearer $FRAUDLENS_API_KEY" \
   -d '{"transaction_id": 123456789, "amount": 49.99, "user_key": "demo-burst"}'
 ```
 
@@ -470,14 +551,19 @@ features, both on the free plan.
   newest release's model bundle, smoke-tests it (open, and with auth on), pushes
   `ghcr.io/<owner>/fraudlens-api:main-<sha>` and `:latest`, calls the Render deploy hook,
   waits until `/health` reports the commit, and fails if `/v1/audit` answers without a key.
-- **A GitHub release ships a new model** (and its code) the same way:
+- **A GitHub release ships a new model** (and the code at its tag) the same way. Tag the
+  tip of `main`: a release with older code rolls the demo back to that code until the
+  next merge.
 
 ```bash
 make bundle && make optimize-onnx && make release-bundle   # -> build/fraudlens-bundle.tar.gz
-gh release create v0.5.0 build/fraudlens-bundle.tar.gz --title v0.5.0 --notes "..."
-# .github/workflows/release.yml: image ghcr.io/<owner>/fraudlens-api:v0.5.0 and :latest
-make probe PROBE_URL=https://fraudlens-api-qbh2.onrender.com   # cold start, p50/p99 -> reports/render_probe.md
+gh release create v1.1.0 build/fraudlens-bundle.tar.gz --title v1.1.0 --notes "..."
+# .github/workflows/release.yml: image ghcr.io/<owner>/fraudlens-api:v1.1.0 and :latest
+make probe PROBE_URL=https://fraudlens-api-qbh2.onrender.com   # cold start -> reports/render_probe.md
 ```
+
+`make probe` sends no API key yet, so against the live demo it measures the cold start but
+its scoring requests are refused with 401.
 
 First-time setup, once, in this order:
 
@@ -486,13 +572,11 @@ First-time setup, once, in this order:
 2. Turn authentication on in the Render service's environment
    ([ADR-0023](docs/adr/0023-api-keys-roles-and-rate-limits.md)): `FRAUDLENS_API_KEYS`
    (entries from `make api-key`), `FRAUDLENS_AUTH_REQUIRED=true` and
-   `FRAUDLENS_TRUST_PROXY_HEADERS=true`. Give the demo page's visitors a `scorer` key, or
-   expect the form to ask for one.
+   `FRAUDLENS_TRUST_PROXY_HEADERS=true`. Visitors to the demo page then need a `scorer`
+   key.
 3. Save the API service's deploy hook URL as the `RENDER_DEPLOY_HOOK_URL` repository
    secret. Until it is set, both workflows only push the image. If the service has another
    address, set it as the `RENDER_SERVICE_URL` repository variable.
-
-`GET /health` reports `build`, the commit the running image was built from.
 
 ## Replay and drift injection
 
@@ -505,15 +589,17 @@ merchant are kept in order, so the feature store never sees them out of order. E
 request and answer goes to a Parquet run log for later analysis.
 
 ```bash
-FRAUDLENS_REDIS_URL=redis://localhost:6379/3 make serve &   # a fresh Redis database
+# a fresh Redis database, and no rate limit (50 requests/s is five times the default)
+FRAUDLENS_RATE_LIMIT_PER_MINUTE=0 FRAUDLENS_REDIS_URL=redis://localhost:6379/3 make serve &
 make replay REPLAY_RPS=50 REPLAY_FLAGS="--scenario velocity_attack --start 60"
 # -> build/replay/run.parquet: one row per request (scores, decisions, latencies, labels)
 ```
 
 ## Monitoring and drift
 
-The API keeps the last ~50,000 scored transactions (model inputs, score, decision) in a
-Redis Stream and exports Prometheus metrics at `/metrics`. Two ways to watch it:
+The API keeps the last ~50,000 scored transactions (model inputs, score, decision) for up
+to 30 days in a Redis Stream (2,000 on the hosted demo) and exports Prometheus metrics at
+`/metrics`. Two ways to watch it:
 
 ```bash
 make monitoring          # API + Redis + Prometheus (:9090) + Grafana (:3000), dashboard "FraudLens"
@@ -537,6 +623,7 @@ champion's encoders, compares both on a later hold-out and registers the candida
 MLflow with the alias `candidate`. The API then scores with both models:
 
 ```bash
+export FRAUDLENS_RATE_LIMIT_PER_MINUTE=0             # the replays go past the default limit
 make retrain                                         # -> bundle/candidate/, reports/retrain.md
 FRAUDLENS_CANDIDATE_DIR=bundle/candidate make serve  # shadow: candidate scored and logged, never used
 FRAUDLENS_CANDIDATE_DIR=bundle/candidate FRAUDLENS_AB_TREATMENT_SHARE=0.5 make serve  # A/B by card
@@ -556,7 +643,7 @@ Restart without candidate settings after promotion. See
 
 | When | Workflow | What runs | Why there |
 |---|---|---|---|
-| Every pull request and push to `main`, under 10 minutes | [`ci.yml`](.github/workflows/ci.yml) | `make check` (ruff, format, mypy --strict, import rules, unit, data-validation, behavioural, ONNX parity and API tests); pre-commit; Mermaid diagrams; the whole pipeline on the fixture (train, ensemble, student with parity check, skew through a Redis service, bundle), the API scoring a transaction, and the image building | Fast enough to wait for, and catches anything that breaks the code, the pipeline or the image |
+| Every pull request and push to `main`, under 10 minutes | [`ci.yml`](.github/workflows/ci.yml) | `make check` (ruff, format, mypy --strict, import rules, unit, data-validation, behavioural, ONNX parity and API tests); pre-commit; Mermaid diagrams; browser tests of the demo page and dashboard in Chromium; the whole pipeline on the fixture (train, ensemble, student with parity check, skew through a Redis service, bundle), the API scoring a transaction, and the image building | Fast enough to wait for, and catches anything that breaks the code, the pipeline or the image |
 | Every night and on demand | [`nightly.yml`](.github/workflows/nightly.yml) | the 5,000-row skew test through a Testcontainers Redis; a retrain smoke run (`scripts/smoke_retrain.sh`: attack replay, drift report, retrain, A/B replay and analysis); a 60-second Locust run against the API container. Results go to the run summary and as artifacts | Each takes minutes or needs Docker; a nightly failure is caught within a day without slowing every PR |
 | CI passing on a push to `main` | [`deploy.yml`](.github/workflows/deploy.yml) | builds the API image from the commit with the newest release's bundle, smoke-tests it (open and with auth on), pushes it, deploys it to Render and checks `/health` and auth on the live service | Merged work goes live without waiting for a release (ADR-0028) |
 | A published GitHub release | [`release.yml`](.github/workflows/release.yml) | the same, with the release's code and bundle | A new model ships as a release (ADR-0018) |
@@ -571,21 +658,22 @@ locally.
 ```
 src/fraudlens/
   core/            domain logic: features, splits, evaluation (no web/cache/tracking frameworks)
-    ports/         Protocols the core needs: Clock, MetricsSink, Model, FeatureStore, ModelRegistry, ScoreLog
+    ports/         Protocols the core needs: Clock, MetricsSink, Model, FeatureStore, ModelRegistry, ScoreLog, AuditLog
     features/      the one feature module shared by training and serving
   models/          sequence models in PyTorch (depend on core only)
   adapters/        port implementations: MLflow, Kaggle, Redis, ONNX Runtime
-  api/             FastAPI scoring service (knows only the core; wired in bootstrap)
+  api/             FastAPI scoring service, demo page and analyst dashboard (knows only the core; wired in bootstrap)
   training/        offline commands: data, splits, training, evaluation, retrain, promote
   monitoring/      make drift: drift and recall report from the API's score log
   bootstrap.py     composition root, the only place adapters are wired
 tests/unit         fast CPU tests
 tests/integration  Redis skew tests (fakeredis everywhere, a real Redis via Testcontainers)
-tests/serving      scoring service, API, bundle and serving-equals-training tests
+tests/serving      scoring service, API, security, dashboard, browser, bundle and serving-equals-training tests
 tests/load         Locust load test for the scoring API
 scripts/replay.py  traffic replay with an optional velocity attack (make replay)
 scripts/ab_analysis.py  champion vs candidate recall per A/B arm (make ab-analysis)
 scripts/probe.py   cold start and latency of the deployed API (make probe)
+scripts/deploy/    bundle download, image smoke test and Render deploy, shared by both deploy workflows
 scripts/smoke_retrain.sh  nightly retrain smoke run on the fixture
 render.yaml        Render Blueprint for the hosted demo (free plan)
 monitoring/        Prometheus config, alert rules and the Grafana dashboard (make monitoring)
