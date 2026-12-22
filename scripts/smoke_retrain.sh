@@ -18,6 +18,9 @@ export FRAUDLENS_DATA_DIR=${FRAUDLENS_DATA_DIR:-build/fixture-data}
 export FRAUDLENS_REPORTS_DIR=${FRAUDLENS_REPORTS_DIR:-build/reports}
 export FRAUDLENS_CHECKPOINT_DIR=${FRAUDLENS_CHECKPOINT_DIR:-build/checkpoints}
 export FRAUDLENS_REDIS_URL=${FRAUDLENS_REDIS_URL:?set FRAUDLENS_REDIS_URL to a Redis database you can wipe}
+# The replays send far more than the default 600 requests a minute from one address
+# (FL-72, ADR-0023). This run checks the retrain loop, not the limiter, so it is off.
+export FRAUDLENS_RATE_LIMIT_PER_MINUTE=0
 export MLFLOW_DISABLE_TELEMETRY=true DO_NOT_TRACK=true MLFLOW_DISABLE_AGENT_HINT=1
 # The fixture's test split is a few hundred rows over months, so the attack starts 1.5 s
 # into the replay and spans the whole window; labels come back after half a second.
@@ -45,7 +48,8 @@ start_api() {
 
 replay() {
   uv run python scripts/replay.py --host "$HOST" --data-dir "$FRAUDLENS_DATA_DIR" \
-    --bundle-dir "$FRAUDLENS_BUNDLE_DIR" --rps 50 --label-delay 0.5 "${ATTACK[@]}" --log "$1" "${@:2}"
+    --bundle-dir "$FRAUDLENS_BUNDLE_DIR" --rps 50 --label-delay 0.5 "${ATTACK[@]}" \
+    --fail-on-error --log "$1" "${@:2}"
 }
 
 echo "== 1. champion: replay with a velocity attack"

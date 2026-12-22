@@ -8,6 +8,7 @@ recall drop, retrain on recent labels, run the candidate in shadow and A/B, and 
 ```bash
 make bundle
 export FRAUDLENS_REDIS_URL=redis://localhost:6379/3
+export FRAUDLENS_RATE_LIMIT_PER_MINUTE=0   # in every terminal: the replays exceed the default limit
 make serve       # champion only (another terminal)
 make replay REPLAY_FLAGS="--scenario velocity_attack --start 600 --attack-minutes 20160"
 make drift                                                    # the attack shows as velocity drift
