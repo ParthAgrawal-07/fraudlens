@@ -10,10 +10,14 @@ replay reaches 60 seconds in: a few cards suddenly make many small purchases fro
 devices, all labelled fraud (``fraudlens.core.replay.velocity_attack``).
 
 The API rejects a transaction id it has already scored, so replay into a fresh Redis
-database (or flush it) each time:
+database (or flush it) each time. A replay is one client far past the default 600
+requests a minute (ADR-0023), so start the API with its rate limit off:
 
-    FRAUDLENS_REDIS_URL=redis://localhost:6379/3 make serve &
+    FRAUDLENS_RATE_LIMIT_PER_MINUTE=0 FRAUDLENS_REDIS_URL=redis://localhost:6379/3 make serve &
     make replay REPLAY_ROWS=5000 REPLAY_RPS=50 REPLAY_FLAGS="--scenario velocity_attack --start 30"
+
+``--fail-on-error`` exits 1 after writing the run log when any request was not answered
+200, so an automated run cannot pass on refused traffic (FL-81).
 """
 
 from __future__ import annotations
@@ -140,6 +144,11 @@ def summary(frame: pl.DataFrame) -> str:
     failed = Counter(frame.filter(pl.col("status") != 200)["status"].to_list())
     if failed:
         lines.append(f"non-200 answers by status: {dict(failed)}")
+    if 429 in failed:
+        lines.append(
+            "429 means the API's rate limit refused the request: "
+            "start it with FRAUDLENS_RATE_LIMIT_PER_MINUTE=0"
+        )
     return "\n".join(lines)
 
 
@@ -200,6 +209,9 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--timeout", type=float, default=10.0)
     parser.add_argument("--log", type=Path, default=Path("build/replay/run.parquet"))
+    parser.add_argument(
+        "--fail-on-error", action="store_true", help="exit 1 unless every request got a 200"
+    )
     return parser.parse_args(argv)
 
 
@@ -209,6 +221,9 @@ def main(argv: Sequence[str] | None = None) -> None:
     frame = write_log(records, args.log)
     print(summary(frame))
     print(f"run log: {args.log}")
+    failed = sum(record.status != 200 for record in records)
+    if args.fail_on_error and failed:
+        sys.exit(f"{failed} of {len(records)} requests were not answered 200")
 
 
 if __name__ == "__main__":

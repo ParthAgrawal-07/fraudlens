@@ -34,6 +34,12 @@ follow [Semantic Versioning](https://semver.org/). Each story is a GitHub issue 
   reports `build`; the release workflow uses the same scripts in `scripts/deploy/`
   (FL-79, ADR-0028).
 
+### Fixes
+- The nightly retrain smoke run turns the API's rate limit off and fails when any replayed
+  request is not answered 200. Since FL-72 the limit had refused most of its traffic
+  while the job still passed. `make replay` explains 429 answers, and `--fail-on-error`
+  makes them fatal (FL-81).
+
 ## [1.0.0] - unreleased
 
 The first complete release: training, serving, monitoring and the launch material.
