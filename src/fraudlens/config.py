@@ -99,6 +99,9 @@ class Settings(BaseSettings):
     audit_retention_days: float = Field(default=365.0, gt=0)
     audit_maxlen: int = Field(default=100_000, ge=1)
     score_log_retention_days: float = Field(default=30.0, ge=0)
+    # FL-83 (ADR-0029): how long the answer to a request with an Idempotency-Key is kept
+    # for retries; 0 ignores the header.
+    idempotency_ttl_seconds: int = Field(default=86_400, ge=0)
     # FL-76 (ADR-0027): reasons from the bundle's linear surrogate (fast, approximate) or
     # from occlusion on the served model itself (direct, one batched inference).
     explanations: Literal["surrogate", "direct"] = "surrogate"

@@ -26,6 +26,12 @@ follow [Semantic Versioning](https://semver.org/). Each story is a GitHub issue 
   Playwright browser regression tests for the demo and dashboard, with a CI job
   (FL-76, ADR-0027).
 
+### Production checklist
+- `Idempotency-Key` on every write (`/v1/score`, `/v1/labels`, `/v1/cases`): a retry with
+  the same key and body gets the first answer again, with `Idempotency-Replayed: true`,
+  instead of a 409 without the decision. The demo page uses it to retry once when an answer
+  is lost (FL-83, ADR-0029).
+
 ### Delivery
 - Continuous deployment: when CI passes on a push to `main`, `deploy.yml` builds the API
   image from the commit with the newest release's bundle, smoke-tests it with auth off

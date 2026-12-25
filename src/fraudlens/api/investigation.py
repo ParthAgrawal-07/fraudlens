@@ -15,6 +15,7 @@ from typing import Any, Literal
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from pydantic import BaseModel, Field, StrictInt
 
+from fraudlens.api.idempotency import IdempotencyKey, Idempotent
 from fraudlens.api.security import Guard
 from fraudlens.core.access import Permission, Principal
 from fraudlens.core.cases import (
@@ -81,6 +82,7 @@ def add_investigation_routes(
     guard: Guard,
     cases: CaseStore | None,
     audit_record: Callable[[dict[str, Any]], None],
+    once: Idempotent,
 ) -> None:
     investigate = guard.require(Permission.INVESTIGATE)
 
@@ -136,32 +138,37 @@ def add_investigation_routes(
     def create_case(
         body: CaseIn,
         request: Request,
+        idempotency_key: IdempotencyKey = None,
         principal: Principal = Depends(investigate),  # noqa: B008
-    ) -> dict[str, Any]:
+    ) -> Any:
         """Open a case on a scored transaction; 409 if it already has an open one."""
-        service = _service(request)
-        found = search(
-            _recent(service, MAX_SCAN) if service.score_log is not None else [],
-            Filters(transaction_id=body.transaction_id, limit=1),
-        )
-        case = open_case(
-            body.transaction_id,
-            by=principal.key_id,
-            now=service.clock.now(),
-            scored=found[0] if found else None,
-            note=body.note,
-        )
-        store().create(case)
-        audit_record(
-            {
-                "action": "case_opened",
-                "actor": principal.key_id,
-                "case_id": case.case_id,
-                "transaction_id": case.transaction_id,
-                "request_id": request.state.request_id,
-            }
-        )
-        return case.to_dict()
+
+        def work() -> dict[str, Any]:
+            service = _service(request)
+            found = search(
+                _recent(service, MAX_SCAN) if service.score_log is not None else [],
+                Filters(transaction_id=body.transaction_id, limit=1),
+            )
+            case = open_case(
+                body.transaction_id,
+                by=principal.key_id,
+                now=service.clock.now(),
+                scored=found[0] if found else None,
+                note=body.note,
+            )
+            store().create(case)
+            audit_record(
+                {
+                    "action": "case_opened",
+                    "actor": principal.key_id,
+                    "case_id": case.case_id,
+                    "transaction_id": case.transaction_id,
+                    "request_id": request.state.request_id,
+                }
+            )
+            return case.to_dict()
+
+        return once.run(idempotency_key, request, principal, body, work, status=201)
 
     @app.get("/v1/cases", response_model=CasesOut, tags=["investigation"])
     def list_cases(
@@ -184,58 +191,63 @@ def add_investigation_routes(
         case_id: str,
         body: CaseUpdateIn,
         request: Request,
+        idempotency_key: IdempotencyKey = None,
         principal: Principal = Depends(investigate),  # noqa: B008
-    ) -> dict[str, Any]:
+    ) -> Any:
         """Assign, comment, or resolve. Resolving as fraud or legitimate records the label
         (analyst feedback); the first label of a transaction wins."""
-        service = _service(request)
-        resolution = Resolution(body.resolution) if body.resolution else None
-        if resolution in (Resolution.FRAUD, Resolution.LEGITIMATE) and not principal.may(
-            Permission.LABEL
-        ):
-            raise HTTPException(403, f"the key {principal.key_id!r} may not label")
-        now = service.clock.now()
-        case = update_case(
-            store().get(case_id),
-            by=principal.key_id,
-            now=now,
-            status=CaseStatus(body.status) if body.status else None,
-            assignee=body.assignee,
-            resolution=resolution,
-            note=body.note,
-        )
-        recorded: bool | None = None
-        if resolution in (Resolution.FRAUD, Resolution.LEGITIMATE):
-            is_fraud = resolution is Resolution.FRAUD
-            try:
-                recorded = service.label(case.transaction_id, is_fraud, labelled_at=now)
-            except UnknownTransactionError:
-                recorded = False  # past the label window: the case still closes
+
+        def work() -> dict[str, Any]:
+            service = _service(request)
+            resolution = Resolution(body.resolution) if body.resolution else None
+            if resolution in (Resolution.FRAUD, Resolution.LEGITIMATE) and not principal.may(
+                Permission.LABEL
+            ):
+                raise HTTPException(403, f"the key {principal.key_id!r} may not label")
+            now = service.clock.now()
+            case = update_case(
+                store().get(case_id),
+                by=principal.key_id,
+                now=now,
+                status=CaseStatus(body.status) if body.status else None,
+                assignee=body.assignee,
+                resolution=resolution,
+                note=body.note,
+            )
+            recorded: bool | None = None
+            if resolution in (Resolution.FRAUD, Resolution.LEGITIMATE):
+                is_fraud = resolution is Resolution.FRAUD
+                try:
+                    recorded = service.label(case.transaction_id, is_fraud, labelled_at=now)
+                except UnknownTransactionError:
+                    recorded = False  # past the label window: the case still closes
+                audit_record(
+                    {
+                        "action": "label",
+                        "actor": principal.key_id,
+                        "source": "case",
+                        "case_id": case.case_id,
+                        "transaction_id": case.transaction_id,
+                        "is_fraud": is_fraud,
+                        "labelled_at": now.isoformat(),
+                        "recorded": recorded,
+                        "request_id": request.state.request_id,
+                    }
+                )
+            if recorded is not None:
+                case = replace(case, label_recorded=recorded)
+            store().save(case)
             audit_record(
                 {
-                    "action": "label",
+                    "action": "case_updated",
                     "actor": principal.key_id,
-                    "source": "case",
                     "case_id": case.case_id,
                     "transaction_id": case.transaction_id,
-                    "is_fraud": is_fraud,
-                    "labelled_at": now.isoformat(),
-                    "recorded": recorded,
+                    "status": case.status.value,
+                    "resolution": case.resolution.value if case.resolution else None,
                     "request_id": request.state.request_id,
                 }
             )
-        if recorded is not None:
-            case = replace(case, label_recorded=recorded)
-        store().save(case)
-        audit_record(
-            {
-                "action": "case_updated",
-                "actor": principal.key_id,
-                "case_id": case.case_id,
-                "transaction_id": case.transaction_id,
-                "status": case.status.value,
-                "resolution": case.resolution.value if case.resolution else None,
-                "request_id": request.state.request_id,
-            }
-        )
-        return case.to_dict()
+            return case.to_dict()
+
+        return once.run(idempotency_key, request, principal, body, work)

@@ -24,6 +24,7 @@ from prometheus_client import CONTENT_TYPE_LATEST, CollectorRegistry, generate_l
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from fraudlens.api.dashboard import dashboard_page
+from fraudlens.api.idempotency import IdempotencyKey, Idempotent
 from fraudlens.api.investigation import add_investigation_routes
 from fraudlens.api.landing import landing_page
 from fraudlens.api.metrics import ApiMetrics
@@ -48,11 +49,17 @@ from fraudlens.core.features import (
     OutOfOrderEventError,
     UnknownTransactionError,
 )
+from fraudlens.core.idempotency import (
+    IdempotencyInProgressError,
+    IdempotencyKeyReusedError,
+    IdempotencyStore,
+)
 from fraudlens.core.ports import AuditLog
 from fraudlens.core.scoring import (
     DuplicateTransactionError,
     InvalidPredictionError,
     InvalidTransactionError,
+    ScoreResult,
     ScoringService,
 )
 
@@ -103,11 +110,14 @@ def create_app(
     audit: AuditLog | None = None,
     cases: CaseStore | None = None,
     build: str | None = None,
+    idempotency: IdempotencyStore | None = None,
 ) -> FastAPI:
     """The API. ``access`` (FL-72) sets authentication, roles and rate limits; None, as in
     most tests, is open access with no limit. ``audit`` (FL-73) records labels and refused
-    requests. ``build`` (FL-79) is the git commit /health reports."""
+    requests. ``build`` (FL-79) is the git commit /health reports. ``idempotency`` (FL-83)
+    keeps the answers of requests sent with an ``Idempotency-Key``."""
     metrics = ApiMetrics()
+    once = Idempotent(idempotency, metrics)
     guard = Guard(access or AccessPolicy(rate_per_minute=0))
 
     def audit_record(entry: dict[str, Any]) -> None:
@@ -149,31 +159,26 @@ def create_app(
     def score(
         transaction: TransactionIn,
         request: Request,
+        idempotency_key: IdempotencyKey = None,
         principal: Principal = Depends(guard.require(Permission.SCORE)),  # noqa: B008
-    ) -> ScoreOut:
-        service = _service(request)
-        result = service.score(transaction.to_event())
-        metrics.decisions.labels(result.decision.value).inc()
-        metrics.score.observe(result.fraud_probability)
-        if result.candidate_failed:
-            metrics.fallbacks.inc()
-        if result.shadow_probability is not None:
-            metrics.arm_decisions.labels(result.arm, result.decision.value).inc()
-            metrics.shadow_score.observe(result.shadow_probability)
-        for stage, ms in result.timings_ms.items():
-            metrics.stage.labels(stage).observe(ms / 1000)
-        log.info(
-            "scored",
-            extra={
-                "request_id": request.state.request_id,
-                "transaction_id": result.transaction_id,
-                "fraud_probability": round(result.fraud_probability, 6),
-                "decision": result.decision.value,
-                "model_version": result.model_version,
-                "actor": principal.key_id,
-            },
-        )
-        return ScoreOut.from_result(result, request.state.request_id)
+    ) -> Any:
+        def work() -> ScoreOut:
+            result = _service(request).score(transaction.to_event())
+            _count_score(metrics, result)
+            log.info(
+                "scored",
+                extra={
+                    "request_id": request.state.request_id,
+                    "transaction_id": result.transaction_id,
+                    "fraud_probability": round(result.fraud_probability, 6),
+                    "decision": result.decision.value,
+                    "model_version": result.model_version,
+                    "actor": principal.key_id,
+                },
+            )
+            return ScoreOut.from_result(result, request.state.request_id)
+
+        return once.run(idempotency_key, request, principal, transaction, work)
 
     @app.post(
         "/v1/labels",
@@ -189,15 +194,15 @@ def create_app(
     def label(
         body: LabelIn,
         request: Request,
+        idempotency_key: IdempotencyKey = None,
         principal: Principal = Depends(guard.require(Permission.LABEL)),  # noqa: B008
-    ) -> LabelOut:
-        recorded = _service(request).label(
-            body.transaction_id, body.is_fraud, labelled_at=body.labelled_at
-        )
-        metrics.labels.labels("recorded" if recorded else "already_labelled").inc()
-        audit_record(
-            {
-                "action": "label",
+    ) -> Any:
+        def work() -> LabelOut:
+            recorded = _service(request).label(
+                body.transaction_id, body.is_fraud, labelled_at=body.labelled_at
+            )
+            metrics.labels.labels("recorded" if recorded else "already_labelled").inc()
+            entry = {
                 "actor": principal.key_id,
                 "request_id": request.state.request_id,
                 "transaction_id": body.transaction_id,
@@ -205,23 +210,15 @@ def create_app(
                 "labelled_at": body.labelled_at.isoformat(),
                 "recorded": recorded,
             }
-        )
-        log.info(
-            "label",
-            extra={
-                "request_id": request.state.request_id,
-                "transaction_id": body.transaction_id,
-                "is_fraud": body.is_fraud,
-                "labelled_at": body.labelled_at.isoformat(),
-                "recorded": recorded,
-                "actor": principal.key_id,
-            },
-        )
-        return LabelOut(
-            request_id=request.state.request_id,
-            transaction_id=body.transaction_id,
-            recorded=recorded,
-        )
+            audit_record({"action": "label", **entry})
+            log.info("label", extra=entry)
+            return LabelOut(
+                request_id=request.state.request_id,
+                transaction_id=body.transaction_id,
+                recorded=recorded,
+            )
+
+        return once.run(idempotency_key, request, principal, body, work)
 
     @app.get("/", include_in_schema=False, response_class=HTMLResponse)
     def home(request: Request) -> HTMLResponse:
@@ -237,7 +234,7 @@ def create_app(
 
     _add_ops_routes(app, guard, metrics, build)
     _add_audit_route(app, guard, audit)
-    add_investigation_routes(app, guard, cases, audit_record)
+    add_investigation_routes(app, guard, cases, audit_record, once)
 
     @app.get("/dashboard", include_in_schema=False, response_class=HTMLResponse)
     def dashboard() -> HTMLResponse:
@@ -245,6 +242,18 @@ def create_app(
         return HTMLResponse(dashboard_page(needs_key=guard.policy.required))
 
     return app
+
+
+def _count_score(metrics: ApiMetrics, result: ScoreResult) -> None:
+    metrics.decisions.labels(result.decision.value).inc()
+    metrics.score.observe(result.fraud_probability)
+    if result.candidate_failed:
+        metrics.fallbacks.inc()
+    if result.shadow_probability is not None:
+        metrics.arm_decisions.labels(result.arm, result.decision.value).inc()
+        metrics.shadow_score.observe(result.shadow_probability)
+    for stage, ms in result.timings_ms.items():
+        metrics.stage.labels(stage).observe(ms / 1000)
 
 
 def _add_ops_routes(
@@ -350,6 +359,8 @@ def _add_problem_handlers(app: FastAPI) -> None:
         (CaseExistsError, 409, "case-exists", "Case already open"),
         (CaseStateError, 409, "case-state", "Case change not allowed"),
         (UnknownCaseError, 404, "unknown-case", "Unknown case"),
+        (IdempotencyInProgressError, 409, "idempotency-in-progress", "Request still running"),
+        (IdempotencyKeyReusedError, 422, "idempotency-key-reused", "Idempotency key reused"),
     ]
     for error_type, status, slug, title in domain:
         app.add_exception_handler(error_type, _domain_handler(status, slug, title, request_id))
@@ -401,7 +412,9 @@ def _domain_handler(
             detail=detail,
             instance=request.url.path,
             request_id=request_id(request),
-            headers={"Retry-After": RETRY_AFTER} if status == 503 else None,
+            headers={"Retry-After": RETRY_AFTER}
+            if status == 503 or slug == "idempotency-in-progress"
+            else None,
         )
 
     return handle

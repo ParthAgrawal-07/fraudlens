@@ -195,6 +195,7 @@ the real-data numbers are still to be filled.
 | [0026](docs/adr/0026-analyst-cases-and-feedback.md) | Analyst investigation: search, trends, cases and feedback |
 | [0027](docs/adr/0027-direct-explanations-and-browser-tests.md) | Direct explanations by occlusion, and browser regression tests |
 | [0028](docs/adr/0028-deploy-on-merge-to-main.md) | Deploy every passing push to main |
+| [0029](docs/adr/0029-idempotency-keys.md) | Idempotency keys that return the first answer |
 
 ## Testing strategy
 
@@ -373,7 +374,10 @@ label delay ([ADR 0022](docs/adr/0022-label-confirmation.md)). Send timestamps i
 problem details. A 503 distinguishes model congestion (`model-busy`), unusable output
 (`invalid-prediction`) and feature store failure (`feature-store-unavailable`). Respect
 `Retry-After` and reuse the original transaction ID when retrying. A 409 for a duplicate
-means the transaction was already recorded.
+means the transaction was already recorded. To get the decision back after a timeout, send
+an `Idempotency-Key` header (any unique value per operation) with `POST /v1/score`,
+`/v1/labels` or `/v1/cases`: a retry with the same key and body returns the first answer
+with `Idempotency-Replayed: true` ([ADR 0029](docs/adr/0029-idempotency-keys.md)).
 
 ```bash
 make bundle                      # student, encoders and reason surrogate -> bundle/

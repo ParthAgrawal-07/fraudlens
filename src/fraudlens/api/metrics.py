@@ -89,6 +89,12 @@ class ApiMetrics:
             "Audit entries that could not be stored.",
             registry=self.registry,
         )
+        self.idempotency = Counter(
+            "fraudlens_idempotency",
+            "Requests with a reused Idempotency-Key, by outcome (FL-83).",
+            ["outcome"],
+            registry=self.registry,
+        )
         self.store_resets = Gauge(
             "fraudlens_feature_store_resets",
             "Times the feature store was found wiped since this process started.",
