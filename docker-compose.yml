@@ -1,7 +1,8 @@
 # The scoring API with Redis for its online features (FL-18).
 #   make bundle && docker compose up --build
 #   curl -s localhost:8000/ready
-# With Prometheus (localhost:9090) and Grafana (localhost:3000, anonymous viewer) (FL-20):
+# With Prometheus (localhost:9090), Grafana (localhost:3000, anonymous viewer) (FL-20) and
+# Jaeger for traces (localhost:16686) (FL-86):
 #   make monitoring    # docker compose --profile monitoring up --build -d
 services:
   redis:
@@ -29,6 +30,8 @@ services:
       FRAUDLENS_RATE_LIMIT_PER_MINUTE: ${FRAUDLENS_RATE_LIMIT_PER_MINUTE:-0}
       FRAUDLENS_AUTH_REQUIRED: ${FRAUDLENS_AUTH_REQUIRED:-false}
       FRAUDLENS_API_KEYS: ${FRAUDLENS_API_KEYS:-}
+      # FL-86: traces go to Jaeger when `make monitoring` sets this; empty is off.
+      FRAUDLENS_OTLP_ENDPOINT: ${FRAUDLENS_OTLP_ENDPOINT:-}
     ports:
       - "8000:8000"
     depends_on:
@@ -40,6 +43,12 @@ services:
     security_opt:
       - no-new-privileges:true
     restart: unless-stopped
+
+  jaeger:  # FL-86: receives the API's traces and shows them, in memory only
+    image: jaegertracing/jaeger:2.23.0
+    profiles: ["monitoring"]
+    ports:
+      - "16686:16686"
 
   prometheus:
     image: prom/prometheus:v3.1.0

@@ -59,6 +59,8 @@ jobs:
           cache-dependency-path: tools/mermaid-check/package-lock.json
       - name: make docs-check
         run: make docs-check
+      - name: make alerts-check (Prometheus alert rules and their tests)
+        run: make alerts-check
 
   browser:
     name: browser regression (Playwright, Chromium)

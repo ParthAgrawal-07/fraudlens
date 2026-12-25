@@ -59,7 +59,7 @@ from fraudlens.core.idempotency import (
     IdempotencyKeyReusedError,
     IdempotencyStore,
 )
-from fraudlens.core.ports import AuditLog
+from fraudlens.core.ports import AuditLog, Tracer
 from fraudlens.core.scoring import (
     DuplicateTransactionError,
     InvalidPredictionError,
@@ -87,7 +87,7 @@ class Timeouts:
 
 
 def _lifespan(
-    service_factory: ServiceFactory, metrics: ApiMetrics
+    service_factory: ServiceFactory, metrics: ApiMetrics, tracer: Tracer | None = None
 ) -> Callable[[FastAPI], AbstractAsyncContextManager[None]]:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -111,6 +111,8 @@ def _lifespan(
                 service.score_log = sink
             service.close()
             app.state.service = None
+            if tracer is not None:
+                tracer.close()
 
     return lifespan
 
@@ -126,11 +128,13 @@ def create_app(
     build: str | None = None,
     idempotency: IdempotencyStore | None = None,
     timeouts: Timeouts = Timeouts(),
+    tracer: Tracer | None = None,
 ) -> FastAPI:
     """The API. ``access`` (FL-72) sets authentication, roles and rate limits; None, as in
     most tests, is open access with no limit. ``audit`` (FL-73) records labels and refused
     requests. ``build`` (FL-79) is the git commit /health reports. ``idempotency`` (FL-83)
-    keeps the answers of requests sent with an ``Idempotency-Key``."""
+    keeps the answers of requests sent with an ``Idempotency-Key``. ``tracer`` (FL-86)
+    sends a span per request."""
     metrics = ApiMetrics()
     once = Idempotent(idempotency, metrics)
     guard = Guard(access or AccessPolicy(rate_per_minute=0))
@@ -148,7 +152,7 @@ def create_app(
         title=title,
         version="1",
         summary="Real-time card fraud scoring with reasons.",
-        lifespan=_lifespan(service_factory, metrics),
+        lifespan=_lifespan(service_factory, metrics, tracer),
     )
     app.state.service = None
     app.state.metrics = metrics
@@ -156,7 +160,7 @@ def create_app(
     app.state.audit_record = audit_record
     app.add_middleware(BodyLimitMiddleware, max_bytes=max_body_bytes, timeout_s=timeouts.body)
     app.add_middleware(RequestTimeoutMiddleware, seconds=timeouts.request)
-    app.add_middleware(RequestContextMiddleware, metrics=metrics)
+    app.add_middleware(RequestContextMiddleware, metrics=metrics, tracer=tracer)
     _add_problem_handlers(app)
 
     @app.post(
@@ -182,6 +186,8 @@ def create_app(
         def work() -> ScoreOut:
             result = _service(request).score(transaction.to_event())
             _count_score(metrics, result)
+            if request.state.span is not None:
+                request.state.span.stages(result.timings_ms)
             log.info(
                 "scored",
                 extra={

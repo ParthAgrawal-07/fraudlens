@@ -38,6 +38,10 @@ follow [Semantic Versioning](https://semver.org/). Each story is a GitHub issue 
 - Automatic rollback: a deploy whose `/health` or `/ready` does not come up goes back to
   the last image that passed, and the run fails. `:latest` moves only after the checks
   (FL-85, ADR-0028).
+- OpenTelemetry traces with `FRAUDLENS_OTLP_ENDPOINT`: a span per request, a child span per
+  scoring stage, `traceparent` in, and the trace id in every log line. `make monitoring`
+  adds Jaeger. Alerts on p95 latency for scoring and the analyst routes, a p95 panel by
+  route, and `make alerts-check` to test the rules (FL-86, ADR-0030).
 
 ### Delivery
 - Continuous deployment: when CI passes on a push to `main`, `deploy.yml` builds the API

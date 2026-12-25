@@ -9,6 +9,20 @@ groups:
         labels: {severity: warning}
         annotations:
           summary: "p99 /v1/score latency above 50 ms for 5 minutes"
+      # FL-86: p95 is what most callers feel. One slow request in twenty for ten minutes is
+      # a sustained problem, not the tail that the p99 alert watches.
+      - alert: FraudLensHighP95Latency
+        expr: histogram_quantile(0.95, sum by (le) (rate(fraudlens_latency_seconds_bucket{route="/v1/score"}[5m]))) > 0.05
+        for: 10m
+        labels: {severity: critical}
+        annotations:
+          summary: "p95 /v1/score latency above 50 ms for 10 minutes"
+      - alert: FraudLensSlowAnalystRoute
+        expr: histogram_quantile(0.95, sum by (le, route) (rate(fraudlens_latency_seconds_bucket{route=~"/v1/(transactions|trends|cases.*|audit)"}[10m]))) > 1
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "p95 latency of {{ $labels.route }} above 1 second for 10 minutes"
       - alert: FraudLensErrorRate
         expr: sum(rate(fraudlens_requests_total{route="/v1/score",status=~"5.."}[5m])) / sum(rate(fraudlens_requests_total{route="/v1/score"}[5m])) > 0.01
         for: 5m

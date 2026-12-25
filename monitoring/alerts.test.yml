@@ -1,0 +1,67 @@
+# promtool unit tests for alerts.yml (FL-86): make alerts-check
+rule_files:
+  - alerts.yml
+
+evaluation_interval: 1m
+
+tests:
+  # One request in ten takes 50-75 ms: p95 is over 50 ms, so both latency alerts fire.
+  - interval: 1m
+    input_series:
+      - series: 'fraudlens_latency_seconds_bucket{route="/v1/score",le="0.05"}'
+        values: 0+90x30
+      - series: 'fraudlens_latency_seconds_bucket{route="/v1/score",le="0.075"}'
+        values: 0+100x30
+      - series: 'fraudlens_latency_seconds_bucket{route="/v1/score",le="+Inf"}'
+        values: 0+100x30
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: FraudLensHighP95Latency
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: FraudLensHighP95Latency
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations:
+              summary: "p95 /v1/score latency above 50 ms for 10 minutes"
+
+  # Two requests in a hundred are slow: the p99 alert fires, the p95 alert does not.
+  - interval: 1m
+    input_series:
+      - series: 'fraudlens_latency_seconds_bucket{route="/v1/score",le="0.05"}'
+        values: 0+98x30
+      - series: 'fraudlens_latency_seconds_bucket{route="/v1/score",le="0.075"}'
+        values: 0+100x30
+      - series: 'fraudlens_latency_seconds_bucket{route="/v1/score",le="+Inf"}'
+        values: 0+100x30
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: FraudLensHighP95Latency
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: FraudLensHighP99Latency
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: "p99 /v1/score latency above 50 ms for 5 minutes"
+
+  # Trends take 1 to 2.5 seconds, searches are quick: only the trends route alerts.
+  - interval: 1m
+    input_series:
+      - series: 'fraudlens_latency_seconds_bucket{route="/v1/trends",le="1.0"}'
+        values: 0+5x40
+      - series: 'fraudlens_latency_seconds_bucket{route="/v1/trends",le="2.5"}'
+        values: 0+10x40
+      - series: 'fraudlens_latency_seconds_bucket{route="/v1/trends",le="+Inf"}'
+        values: 0+10x40
+      - series: 'fraudlens_latency_seconds_bucket{route="/v1/transactions",le="1.0"}'
+        values: 0+10x40
+      - series: 'fraudlens_latency_seconds_bucket{route="/v1/transactions",le="+Inf"}'
+        values: 0+10x40
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: FraudLensSlowAnalystRoute
+        exp_alerts:
+          - exp_labels: {severity: warning, route: /v1/trends}
+            exp_annotations:
+              summary: "p95 latency of /v1/trends above 1 second for 10 minutes"
