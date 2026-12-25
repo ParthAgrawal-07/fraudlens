@@ -62,6 +62,15 @@ jobs:
       - name: make alerts-check (Prometheus alert rules and their tests)
         run: make alerts-check
 
+  backup:
+    name: backup and restore round trip (Docker Compose)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - name: make backup-check
+        run: make backup-check
+
   browser:
     name: browser regression (Playwright, Chromium)
     runs-on: ubuntu-latest
