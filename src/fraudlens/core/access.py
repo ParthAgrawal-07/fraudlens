@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import ipaddress
 import re
 import secrets
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 
@@ -164,6 +166,8 @@ class AccessPolicy:
     burst: int = 60
     auth_failures_per_minute: float = 20.0
     trust_proxy_headers: bool = False
+    client_ip_header: str = "x-forwarded-for"
+    trusted_proxy_hops: int = 1
     public_metrics: bool = False
 
     def __post_init__(self) -> None:
@@ -172,3 +176,18 @@ class AccessPolicy:
             raise ValueError(msg)
         if self.rate_per_minute < 0 or self.burst < 1 or self.auth_failures_per_minute <= 0:
             raise ValueError("rate limits must be positive (rate_per_minute 0 turns it off)")
+        if self.trusted_proxy_hops < 1:
+            raise ValueError("trusted_proxy_hops must be at least 1")
+
+    def forwarded_client(self, values: Sequence[str]) -> str | None:
+        """The client address in ``client_ip_header``'s values, or None if there is none to
+        trust. In a list such as X-Forwarded-For every proxy appends the address that
+        called it, so only the last ``trusted_proxy_hops`` entries are ours; the client can
+        write anything before them (FL-82)."""
+        entries = [part.strip() for value in values for part in value.split(",")]
+        if len(entries) < self.trusted_proxy_hops:
+            return None
+        try:
+            return str(ipaddress.ip_address(entries[-self.trusted_proxy_hops]))
+        except ValueError:
+            return None

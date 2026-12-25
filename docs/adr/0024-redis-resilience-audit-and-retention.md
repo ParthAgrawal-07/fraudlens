@@ -56,3 +56,14 @@ limits. The review rated scalability 7.3/10 and listed failover and audit trails
 The free Render Key Value has no replica, so failover there means "restart and re-seed";
 Sentinel needs a paid or self-hosted deployment. The audit stream holds actor key ids and
 transaction ids, no keys or card data. The breaker is per process.
+
+## Update (FL-82): the analyst paths
+
+The breaker and the 503 covered the feature engine only: with Redis down, cases, search,
+trends and the audit trail waited for the timeout and answered 500. All Redis adapters now
+share the `reachable` wrapper, so they answer 503 with `Retry-After`. Cases and the audit
+trail share one circuit and the score log has its own, so trouble there never opens the
+circuit scoring uses. A refusal from Redis (a duplicate, an unknown id) now settles a
+half-open trial call; before, it left the circuit refusing calls until the next `/ready`.
+A case and its transaction pointer are written by one script, so a failure between the two
+cannot block a transaction with a case that does not exist.

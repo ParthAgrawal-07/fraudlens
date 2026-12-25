@@ -77,8 +77,13 @@ class Settings(BaseSettings):
     rate_limit_per_minute: float = Field(default=600.0, ge=0)  # per key or address; 0 = off
     rate_limit_burst: int = Field(default=60, ge=1)
     auth_failures_per_minute: float = Field(default=20.0, gt=0)
-    # Read the client address from X-Forwarded-For: only behind a proxy that sets it.
+    # Read the client address from client_ip_header: only behind a proxy that sets it.
+    # X-Forwarded-For is a list that proxies append to, so the entry the outermost of
+    # trusted_proxy_hops proxies added is used; what a client puts in front is ignored
+    # (FL-82). A single-value header such as CF-Connecting-IP is used as it is.
     trust_proxy_headers: bool = False
+    client_ip_header: str = Field(default="x-forwarded-for", pattern=r"^[A-Za-z0-9-]+$")
+    trusted_proxy_hops: int = Field(default=1, ge=1)
     # Serve /metrics without a key even when auth_required is on.
     public_metrics: bool = False
     max_body_bytes: int = Field(default=64 * 1024, ge=1024)

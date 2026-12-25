@@ -14,7 +14,8 @@ from typing import Any
 
 from redis import Redis
 
-from fraudlens.adapters.redis_connection import connect
+from fraudlens.adapters.redis_connection import connect, reachable
+from fraudlens.core.breaker import CircuitBreaker
 
 FIELD = "v"
 
@@ -30,6 +31,7 @@ class RedisScoreLog:
         *,
         retention_days: float = 0,
         now_ms: Callable[[], int] = lambda: int(time.time() * 1000),
+        breaker: CircuitBreaker | None = None,
     ) -> None:
         if maxlen < 1:
             msg = "maxlen must be at least 1"
@@ -42,6 +44,7 @@ class RedisScoreLog:
         # FL-73: entries older than this are dropped on append (0: count cap only).
         self.retention_ms = int(retention_days * 86_400_000)
         self._now_ms = now_ms
+        self.breaker = breaker
 
     @classmethod
     def from_url(
@@ -52,10 +55,12 @@ class RedisScoreLog:
         maxlen: int = 50_000,
         socket_timeout: float | None = None,
         retention_days: float = 0,
+        breaker: CircuitBreaker | None = None,
     ) -> RedisScoreLog:
         client = connect(url, socket_timeout=socket_timeout)
-        return cls(client, key=key, maxlen=maxlen, retention_days=retention_days)
+        return cls(client, key=key, maxlen=maxlen, retention_days=retention_days, breaker=breaker)
 
+    @reachable
     def record(self, entry: Mapping[str, Any]) -> None:
         payload = json.dumps(entry, separators=(",", ":"), allow_nan=False, default=str)
         if not self.retention_ms:
@@ -67,6 +72,7 @@ class RedisScoreLog:
         pipe.xtrim(self.key, minid=str(now - self.retention_ms), approximate=False)
         pipe.execute()
 
+    @reachable
     def recent(self, count: int) -> Sequence[Mapping[str, Any]]:
         if count < 1:
             return []

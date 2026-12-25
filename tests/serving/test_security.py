@@ -162,6 +162,37 @@ async def test_forwarded_address_is_used_only_when_trusted(make_service: Service
             assert response.status_code == second_status
 
 
+async def test_a_forged_forwarded_address_does_not_dodge_the_limit(
+    make_service: ServiceFactory,
+) -> None:
+    """FL-82: a proxy appends to X-Forwarded-For, so what the caller put first is ignored."""
+    policy = AccessPolicy(rate_per_minute=6, burst=1, trust_proxy_headers=True)
+    async for client in _client(create_app(make_service, access=policy)):
+        statuses = []
+        for forged in ("198.51.100.1", "198.51.100.2"):
+            headers = {"x-forwarded-for": f"{forged}, 203.0.113.9"}
+            response = await client.post("/v1/score", json=_body(), headers=headers)
+            statuses.append(response.status_code)
+        assert statuses == [200, 429]
+
+
+async def test_the_client_address_can_come_from_the_edge_header(
+    make_service: ServiceFactory,
+) -> None:
+    policy = AccessPolicy(
+        rate_per_minute=6, burst=1, trust_proxy_headers=True, client_ip_header="cf-connecting-ip"
+    )
+    async for client in _client(create_app(make_service, access=policy)):
+        for address, forwarded, expected in (
+            ("203.0.113.1", "198.51.100.1", 200),
+            ("203.0.113.1", "198.51.100.2", 429),  # same caller, another forged list
+            ("203.0.113.2", "198.51.100.2", 200),
+        ):
+            headers = {"cf-connecting-ip": address, "x-forwarded-for": forwarded}
+            response = await client.post("/v1/score", json=_body(), headers=headers)
+            assert response.status_code == expected
+
+
 async def test_repeated_bad_keys_lock_the_address_out(make_service: ServiceFactory) -> None:
     app = create_app(make_service, access=_policy(auth_failures_per_minute=1))
     async for client in _client(app):
@@ -203,6 +234,8 @@ def test_settings_build_the_policy() -> None:
     policy = build_access_policy(settings)
     assert policy.required
     assert len(policy.keyring) == len(KEYS)
+    edge = build_access_policy(Settings(client_ip_header="cf-connecting-ip", trusted_proxy_hops=2))
+    assert (edge.client_ip_header, edge.trusted_proxy_hops) == ("cf-connecting-ip", 2)
     with pytest.raises(ValueError, match="no API keys"):
         build_access_policy(Settings(auth_required=True))
 

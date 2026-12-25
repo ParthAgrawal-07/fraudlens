@@ -14,16 +14,56 @@ back as a duplicate (409), which the API documents as "already recorded".
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from functools import wraps
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from redis import Redis
 from redis.backoff import ExponentialBackoff
 from redis.exceptions import ConnectionError as RedisConnectionError
+from redis.exceptions import RedisError
 from redis.retry import Retry
 from redis.sentinel import Sentinel
 
+from fraudlens.core.breaker import CircuitBreaker
+from fraudlens.core.features.online import FeatureStoreUnavailableError
+
 SENTINEL_SCHEMES = {"redis+sentinel", "rediss+sentinel"}
+
+
+def reachable[**P, R](method: Callable[P, R]) -> Callable[P, R]:
+    """Turn a Redis failure into the core's :class:`FeatureStoreUnavailableError`, so the
+    API answers 503 with ``Retry-After`` instead of 500.
+
+    For methods of an adapter. If it has a ``breaker`` (FL-73), an open circuit fails at
+    once without calling Redis.
+    """
+
+    @wraps(method)
+    def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
+        breaker: CircuitBreaker | None = getattr(args[0], "breaker", None)
+        if breaker is not None and not breaker.allow():
+            msg = f"the {breaker.name} circuit is open after repeated failures"
+            raise FeatureStoreUnavailableError(msg)
+        try:
+            result = method(*args, **kwargs)
+        except RedisError as error:
+            if breaker is not None:
+                breaker.failure()
+            msg = f"Redis operation failed ({type(error).__name__})"
+            raise FeatureStoreUnavailableError(msg) from error
+        except Exception:
+            # Redis answered and the answer was a refusal (a duplicate, an unknown id). A
+            # half-open trial call must still settle, or the circuit would stay open.
+            if breaker is not None:
+                breaker.success()
+            raise
+        if breaker is not None:
+            breaker.success()
+        return result
+
+    return wrapper
 
 
 def _retry(retries: int) -> Retry:

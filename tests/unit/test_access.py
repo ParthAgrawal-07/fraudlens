@@ -118,3 +118,27 @@ def test_buckets_are_bounded() -> None:
     for i in range(50):
         limiter.hit(f"k{i}")
     assert len(limiter) == 5
+
+
+@pytest.mark.parametrize(
+    ("values", "hops", "expected"),
+    [
+        (["203.0.113.7"], 1, "203.0.113.7"),
+        (["198.51.100.1, 203.0.113.7"], 1, "203.0.113.7"),  # the forged entry is first
+        (["198.51.100.1", "203.0.113.7"], 1, "203.0.113.7"),  # sent as two headers
+        (["198.51.100.1, 203.0.113.7, 10.0.0.1"], 2, "203.0.113.7"),
+        (["2001:db8::1"], 1, "2001:db8::1"),
+        (["203.0.113.7"], 2, None),  # shorter than the proxies we run: do not trust it
+        (["not-an-address"], 1, None),
+        ([], 1, None),
+    ],
+)
+def test_forwarded_client_ignores_what_the_caller_can_forge(
+    values: list[str], hops: int, expected: str | None
+) -> None:
+    assert AccessPolicy(trusted_proxy_hops=hops).forwarded_client(values) == expected
+
+
+def test_trusted_proxy_hops_must_be_positive() -> None:
+    with pytest.raises(ValueError, match="trusted_proxy_hops"):
+        AccessPolicy(trusted_proxy_hops=0)

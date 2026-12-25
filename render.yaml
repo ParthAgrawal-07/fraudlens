@@ -38,6 +38,11 @@ services:
         value: "2000"
       - key: FRAUDLENS_REDIS_TIMEOUT_SECONDS
         value: "1.0"
+      # FL-82: Render's edge (Cloudflare) overwrites CF-Connecting-IP with the caller's
+      # address, but only appends to X-Forwarded-For, whose first entries a caller can
+      # forge. Used once FRAUDLENS_TRUST_PROXY_HEADERS=true is set in the dashboard.
+      - key: FRAUDLENS_CLIENT_IP_HEADER
+        value: cf-connecting-ip
       - key: FRAUDLENS_LOG_LEVEL
         value: INFO
       # One ONNX Runtime thread: the free instance has a fraction of one CPU.

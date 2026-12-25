@@ -22,8 +22,8 @@ one-CPU instance. The review of v2 rated security 5.5/10 for these reasons.
 - **Rate limits for everyone.** A token bucket per key, or per client address when
   anonymous: 600 a minute with bursts of 60 by default, 429 with `Retry-After` past it.
   Failed keys get their own bucket per address (10, then 20 a minute) so guessing is
-  slow. `FRAUDLENS_TRUST_PROXY_HEADERS=true` reads the address from `X-Forwarded-For`,
-  for use only behind a proxy that sets it (Render's does).
+  slow. `FRAUDLENS_TRUST_PROXY_HEADERS=true` reads the address from a proxy header, for
+  use only behind a proxy that sets it (see the update below).
 - **Abuse limits.** Bodies over 64 KiB are refused with 413 before parsing. Responses
   carry `nosniff`, `X-Frame-Options: DENY` and `Referrer-Policy: no-referrer`.
 - Every score and label log line names the key id that sent it (`actor`).
@@ -47,3 +47,15 @@ key (or set `FRAUDLENS_PUBLIC_METRICS=true`). The demo page then asks for a scor
 Keys are rotated by adding the new entry, moving clients, and removing the old entry.
 Load tests from one address need `FRAUDLENS_RATE_LIMIT_PER_MINUTE=0`, which
 `docker-compose.yml` sets.
+
+## Update (FL-82): which forwarded address to believe
+
+The first entry of `X-Forwarded-For` was used. Proxies append to that header, so the first
+entry is whatever the caller wrote: a new forged address per request gave a new rate-limit
+bucket and dodged the failed-key lockout. Now the address comes from
+`FRAUDLENS_CLIENT_IP_HEADER` (default `X-Forwarded-For`), and in a list the entry added by
+the outermost of `FRAUDLENS_TRUSTED_PROXY_HOPS` proxies (default 1) counts, from the right.
+A list that is too short or a value that is not an IP address falls back to the socket's
+address. Render's edge is Cloudflare, which overwrites `CF-Connecting-IP`, and the number
+of proxies behind it is not documented, so `render.yaml` names that header instead of
+counting hops.
