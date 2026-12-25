@@ -31,6 +31,10 @@ follow [Semantic Versioning](https://semver.org/). Each story is a GitHub issue 
   the same key and body gets the first answer again, with `Idempotency-Replayed: true`,
   instead of a 409 without the decision. The demo page uses it to retry once when an answer
   is lost (FL-83, ADR-0029).
+- Timeouts on the API itself: 504 when a request has not answered after 15 seconds, 408
+  when its body has not arrived after 10 (`FRAUDLENS_REQUEST_TIMEOUT_SECONDS`,
+  `FRAUDLENS_BODY_TIMEOUT_SECONDS`). The dashboard gives up after 20 seconds and says when
+  the API cannot be reached, where it used to stay silent (FL-84).
 
 ### Delivery
 - Continuous deployment: when CI passes on a push to `main`, `deploy.yml` builds the API

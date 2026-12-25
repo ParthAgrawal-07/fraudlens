@@ -214,3 +214,11 @@ def test_dashboard_search_case_and_resolution(browser: Any, open_url: str, width
     _no_horizontal_scroll(page)
     assert errors == []
     page.close()
+
+
+def test_dashboard_says_when_the_api_cannot_be_reached(browser: Any, open_url: str) -> None:
+    page = browser.new_page()
+    page.route("**/v1/**", lambda route: route.abort())
+    page.goto(open_url + "/dashboard")
+    sync_api.expect(page.locator("#error")).to_contain_text("cannot be reached")
+    page.close()

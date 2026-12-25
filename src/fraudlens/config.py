@@ -87,6 +87,10 @@ class Settings(BaseSettings):
     # Serve /metrics without a key even when auth_required is on.
     public_metrics: bool = False
     max_body_bytes: int = Field(default=64 * 1024, ge=1024)
+    # FL-84: a request that has not answered by then gets 504; a body that has not arrived
+    # by then gets 408.
+    request_timeout_seconds: float = Field(default=15.0, gt=0)
+    body_timeout_seconds: float = Field(default=10.0, gt=0)
     # FL-73 (ADR-0024): Redis resilience. Connection failures are retried with backoff;
     # after breaker_failures failures in a row the feature store circuit opens for
     # breaker_reset_seconds and requests fail fast with 503.

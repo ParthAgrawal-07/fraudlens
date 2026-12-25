@@ -378,6 +378,8 @@ means the transaction was already recorded. To get the decision back after a tim
 an `Idempotency-Key` header (any unique value per operation) with `POST /v1/score`,
 `/v1/labels` or `/v1/cases`: a retry with the same key and body returns the first answer
 with `Idempotency-Replayed: true` ([ADR 0029](docs/adr/0029-idempotency-keys.md)).
+A request that has not answered after 15 seconds gets 504 `request-timeout`; its work may
+still finish, so retry it with the same key.
 
 ```bash
 make bundle                      # student, encoders and reason surrogate -> bundle/

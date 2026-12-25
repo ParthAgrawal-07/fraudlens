@@ -15,6 +15,7 @@ import logging
 import os
 from collections.abc import AsyncIterator, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from dataclasses import dataclass
 from typing import Any
 
 from fastapi import Depends, FastAPI, Query, Request, Response
@@ -28,7 +29,11 @@ from fraudlens.api.idempotency import IdempotencyKey, Idempotent
 from fraudlens.api.investigation import add_investigation_routes
 from fraudlens.api.landing import landing_page
 from fraudlens.api.metrics import ApiMetrics
-from fraudlens.api.middleware import BodyLimitMiddleware, RequestContextMiddleware
+from fraudlens.api.middleware import (
+    BodyLimitMiddleware,
+    RequestContextMiddleware,
+    RequestTimeoutMiddleware,
+)
 from fraudlens.api.problems import problem
 from fraudlens.api.schemas import (
     AuditOut,
@@ -72,6 +77,15 @@ ServiceFactory = Callable[[], ScoringService]
 MAX_BODY_BYTES = 64 * 1024
 
 
+@dataclass(frozen=True, slots=True)
+class Timeouts:
+    """FL-84: how long the API waits, in seconds (``FRAUDLENS_REQUEST_TIMEOUT_SECONDS``
+    and ``FRAUDLENS_BODY_TIMEOUT_SECONDS``)."""
+
+    request: float = 15.0
+    body: float = 10.0
+
+
 def _lifespan(
     service_factory: ServiceFactory, metrics: ApiMetrics
 ) -> Callable[[FastAPI], AbstractAsyncContextManager[None]]:
@@ -111,6 +125,7 @@ def create_app(
     cases: CaseStore | None = None,
     build: str | None = None,
     idempotency: IdempotencyStore | None = None,
+    timeouts: Timeouts = Timeouts(),
 ) -> FastAPI:
     """The API. ``access`` (FL-72) sets authentication, roles and rate limits; None, as in
     most tests, is open access with no limit. ``audit`` (FL-73) records labels and refused
@@ -139,7 +154,8 @@ def create_app(
     app.state.metrics = metrics
     app.state.guard = guard
     app.state.audit_record = audit_record
-    app.add_middleware(BodyLimitMiddleware, max_bytes=max_body_bytes)
+    app.add_middleware(BodyLimitMiddleware, max_bytes=max_body_bytes, timeout_s=timeouts.body)
+    app.add_middleware(RequestTimeoutMiddleware, seconds=timeouts.request)
     app.add_middleware(RequestContextMiddleware, metrics=metrics)
     _add_problem_handlers(app)
 
@@ -154,6 +170,7 @@ def create_app(
             422: {"description": "The transaction is not valid."},
             429: {"description": "Rate limit spent; see Retry-After."},
             503: {"description": "Scoring temporarily unavailable. See the problem type."},
+            504: {"description": "No answer in time; retry with the same Idempotency-Key."},
         },
     )
     def score(
