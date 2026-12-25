@@ -44,6 +44,30 @@ services:
       - no-new-privileges:true
     restart: unless-stopped
 
+  # FL-87: a snapshot of Redis at start and then once a day into ./backups on this machine,
+  # one file per weekday. Restore one with: make restore BACKUP=backups/fraudlens-fri.rdb
+  backup:
+    image: redis:7-alpine
+    environment:
+      REDIS_URL: redis://redis:6379/0
+      BACKUP_DIR: /backups
+    entrypoint: ["sh", "-c"]
+    command:
+      - trap 'exit 0' TERM; while :; do sh /backup_redis.sh || echo "backup failed" >&2; sleep 86400 & wait $$!; done
+    volumes:
+      - ./scripts/backup/backup_redis.sh:/backup_redis.sh:ro
+      - ${BACKUPS:-./backups}:/backups
+    healthcheck:
+      # Unhealthy when the newest backup is older than two days.
+      test: ["CMD-SHELL", "find /backups -name 'fraudlens-*.rdb' -mmin -2880 | grep -q ."]
+      interval: 60s
+      timeout: 5s
+      start_period: 30s
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
   jaeger:  # FL-86: receives the API's traces and shows them, in memory only
     image: jaegertracing/jaeger:2.23.0
     profiles: ["monitoring"]

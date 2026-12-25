@@ -42,6 +42,8 @@ follow [Semantic Versioning](https://semver.org/). Each story is a GitHub issue 
   scoring stage, `traceparent` in, and the trace id in every log line. `make monitoring`
   adds Jaeger. Alerts on p95 latency for scoring and the analyst routes, a p95 panel by
   route, and `make alerts-check` to test the rules (FL-86, ADR-0030).
+- Daily Redis snapshots from a `backup` service in Docker Compose, `make backup`,
+  `make restore`, and a CI job that restores a backup into a new Redis (FL-87, ADR-0031).
 
 ### Delivery
 - Continuous deployment: when CI passes on a push to `main`, `deploy.yml` builds the API
