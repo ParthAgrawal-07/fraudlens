@@ -5,8 +5,8 @@ name: Release image
 # 1. make bundle && make optimize-onnx && make release-bundle -> build/fraudlens-bundle.tar.gz
 # 2. gh release create v0.5.0 build/fraudlens-bundle.tar.gz --title v0.5.0 --notes "..."
 # 3. This workflow builds the image from the code at the tag with that bundle baked in,
-#    smoke-tests it against Redis, pushes ghcr.io/<owner>/fraudlens-api:<tag> and :latest,
-#    then calls the Render deploy hook if the RENDER_DEPLOY_HOOK_URL secret is set and
+#    smoke-tests it against Redis, pushes ghcr.io/<owner>/fraudlens-api:<tag>, then
+#    calls the Render deploy hook if the RENDER_DEPLOY_HOOK_URL secret is set and
 #    checks that the service reports the tag's commit with auth on.
 #
 # Every passing push to main also deploys, with the newest release's bundle (deploy.yml,
@@ -33,7 +33,7 @@ jobs:
   image:
     name: build, smoke-test, push and deploy the API image
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 55
     env:
       TAG: ${{ github.event.release.tag_name || inputs.tag }}
       SERVICE_URL: ${{ vars.RENDER_SERVICE_URL || 'https://fraudlens-api-qbh2.onrender.com' }}
@@ -65,7 +65,7 @@ jobs:
         run: .deploy/scripts/deploy/fetch_bundle.sh "$TAG"
 
       - name: Build the image
-        run: docker build --build-arg BUNDLE=build/bundle --build-arg GIT_SHA="$(git rev-parse HEAD)" -t "$IMAGE:$TAG" -t "$IMAGE:latest" .
+        run: docker build --build-arg BUNDLE=build/bundle --build-arg GIT_SHA="$(git rev-parse HEAD)" -t "$IMAGE:$TAG" .
 
       - name: Smoke test (open and with auth on), size and memory
         run: .deploy/scripts/deploy/smoke_image.sh "$IMAGE:$TAG" build/bundle
@@ -77,15 +77,22 @@ jobs:
           password: ${{ github.token }}
 
       - name: Push to GHCR
-        run: |
-          docker push "$IMAGE:$TAG"
-          docker push "$IMAGE:latest"
+        run: docker push "$IMAGE:$TAG"
 
-      - name: Deploy to Render and check it (skipped when RENDER_DEPLOY_HOOK_URL is not set)
+      - name: Find the image to go back to
+        run: .deploy/scripts/deploy/last_good.sh "$IMAGE" | tee -a "$GITHUB_ENV"
+
+      - name: Deploy to Render, check it, roll back if it is broken (skipped without RENDER_DEPLOY_HOOK_URL)
         env:
           RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
         run: |
           # Images from tags before FL-79 do not report their commit on /health: no check.
           build=""
           if grep -q '^ARG GIT_SHA' Dockerfile; then build=$(git rev-parse HEAD); fi
-          .deploy/scripts/deploy/render_deploy.sh "$IMAGE:$TAG" "$SERVICE_URL" "$build"
+          .deploy/scripts/deploy/render_deploy.sh "$IMAGE:$TAG" "$SERVICE_URL" "$build" "$ROLLBACK_REF" "$ROLLBACK_BUILD"
+
+      - name: Mark this image as the last good one
+        # Only a deploy that passed its checks moves :latest (FL-85).
+        run: |
+          docker tag "$IMAGE:$TAG" "$IMAGE:latest"
+          docker push "$IMAGE:latest"

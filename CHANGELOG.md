@@ -35,6 +35,9 @@ follow [Semantic Versioning](https://semver.org/). Each story is a GitHub issue 
   when its body has not arrived after 10 (`FRAUDLENS_REQUEST_TIMEOUT_SECONDS`,
   `FRAUDLENS_BODY_TIMEOUT_SECONDS`). The dashboard gives up after 20 seconds and says when
   the API cannot be reached, where it used to stay silent (FL-84).
+- Automatic rollback: a deploy whose `/health` or `/ready` does not come up goes back to
+  the last image that passed, and the run fails. `:latest` moves only after the checks
+  (FL-85, ADR-0028).
 
 ### Delivery
 - Continuous deployment: when CI passes on a push to `main`, `deploy.yml` builds the API

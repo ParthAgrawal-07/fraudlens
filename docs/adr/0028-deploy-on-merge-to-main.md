@@ -59,3 +59,16 @@ deploy serves the dashboard's data without a key (the run then fails, after the 
 code is older than `main` rolls the service back to that code until the next merge.
 Bundle format changes must stay compatible with the newest release's bundle, or the
 smoke test fails and nothing deploys until a new release ships a matching bundle.
+
+## Update (FL-85): a broken deploy rolls itself back
+
+A deploy that never became healthy used to turn the run red and stay live. Now
+`render_deploy.sh` also needs `/ready` to answer 200 (model loaded, Redis reachable), and
+if the new build does not get there in 15 minutes it deploys the last good image, waits
+until that one is ready, and still fails the run so someone looks. The last good image is
+`:latest`: both workflows now move that tag only after a deploy passed its checks. An open
+investigation endpoint still only fails the run, because an older image would run with the
+same Render settings.
+
+Rolling back on live metrics (error rate or p95 after a deploy) would need something that
+watches the metrics around the clock; Render's free plan has nowhere to run it.

@@ -3,8 +3,9 @@ name: Deploy main
 # FL-79 (ADR-0028): continuous deployment. Every push to main whose CI run passes is built
 # into the API image (code at that commit + the model bundle of the newest GitHub
 # release), smoke-tested, pushed to GHCR and handed to Render's deploy hook. The run then
-# waits until the service's /health reports the commit and checks that the investigation
-# endpoints refuse calls without a key.
+# waits until the service's /health reports the commit and /ready answers, and checks that
+# the investigation endpoints refuse calls without a key. A build that does not become
+# healthy is rolled back to :latest, the last image that passed (FL-85).
 #
 # Nothing reaches Render until the RENDER_DEPLOY_HOOK_URL secret is set; until then the
 # image is only pushed. Set the Render auth variables first (ADR-0023, README "Deploy").
@@ -41,7 +42,7 @@ jobs:
         && github.event.workflow_run.head_branch == 'main')
       || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 50
     env:
       SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
       SERVICE_URL: ${{ vars.RENDER_SERVICE_URL || 'https://fraudlens-api-qbh2.onrender.com' }}
@@ -86,7 +87,7 @@ jobs:
 
       - name: Build the image
         if: steps.fresh.outputs.deploy == 'true'
-        run: docker build --build-arg BUNDLE=build/bundle --build-arg GIT_SHA="$SHA" -t "$IMAGE:$TAG" -t "$IMAGE:latest" .
+        run: docker build --build-arg BUNDLE=build/bundle --build-arg GIT_SHA="$SHA" -t "$IMAGE:$TAG" .
 
       - name: Smoke test (open and with auth on)
         if: steps.fresh.outputs.deploy == 'true'
@@ -101,13 +102,22 @@ jobs:
 
       - name: Push to GHCR
         if: steps.fresh.outputs.deploy == 'true'
-        # :latest follows what is deployed, so a manual redeploy in Render keeps this build.
-        run: |
-          docker push "$IMAGE:$TAG"
-          docker push "$IMAGE:latest"
+        run: docker push "$IMAGE:$TAG"
 
-      - name: Deploy to Render and check it (skipped when RENDER_DEPLOY_HOOK_URL is not set)
+      - name: Find the image to go back to
+        if: steps.fresh.outputs.deploy == 'true'
+        run: scripts/deploy/last_good.sh "$IMAGE" | tee -a "$GITHUB_ENV"
+
+      - name: Deploy to Render, check it, roll back if it is broken (skipped without RENDER_DEPLOY_HOOK_URL)
         if: steps.fresh.outputs.deploy == 'true'
         env:
           RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
-        run: scripts/deploy/render_deploy.sh "$IMAGE:$TAG" "$SERVICE_URL" "$SHA"
+        run: scripts/deploy/render_deploy.sh "$IMAGE:$TAG" "$SERVICE_URL" "$SHA" "$ROLLBACK_REF" "$ROLLBACK_BUILD"
+
+      - name: Mark this image as the last good one
+        if: steps.fresh.outputs.deploy == 'true'
+        # :latest is what a manual redeploy in Render runs and what a failed deploy goes
+        # back to, so only a deploy that passed its checks moves it.
+        run: |
+          docker tag "$IMAGE:$TAG" "$IMAGE:latest"
+          docker push "$IMAGE:latest"
