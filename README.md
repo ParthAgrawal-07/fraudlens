@@ -197,6 +197,7 @@ the real-data numbers are still to be filled.
 | [0028](docs/adr/0028-deploy-on-merge-to-main.md) | Deploy every passing push to main |
 | [0029](docs/adr/0029-idempotency-keys.md) | Idempotency keys that return the first answer |
 | [0030](docs/adr/0030-opentelemetry-tracing.md) | OpenTelemetry traces, one span per request |
+| [0031](docs/adr/0031-redis-backups.md) | Daily Redis snapshots, restored in CI |
 
 ## Testing strategy
 
@@ -467,6 +468,11 @@ a restart. After five Redis failures in a row the API answers 503 at once for fi
 seconds rather than waiting for timeouts, and `/ready` closes the circuit when Redis
 answers again. If the store comes back empty, `/ready` counts the reset and re-seeds the
 demo customers ([ADR 0024](docs/adr/0024-redis-resilience-audit-and-retention.md)).
+
+With Docker Compose a `backup` service snapshots Redis once a day into `backups/`, one file
+per weekday; `make backup` takes one by hand and `make restore BACKUP=...` puts one back,
+keeping the replaced data aside ([ADR 0031](docs/adr/0031-redis-backups.md)). The live
+demo has no backups: Render's free Key Value keeps nothing on disk.
 
 Every label, case change, refused role and invalid key goes to an audit trail that admins
 read at `GET /v1/audit?action=label&limit=50`. Audit entries are kept 365 days and score
