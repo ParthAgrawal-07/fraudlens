@@ -17,9 +17,10 @@ from typing import Any
 
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from fraudlens.api.context import REQUEST_ID
+from fraudlens.api.context import REQUEST_ID, TRACE_ID
 from fraudlens.api.metrics import ApiMetrics
 from fraudlens.api.problems import MEDIA_TYPE
+from fraudlens.core.ports import RequestSpan, Tracer
 
 HEADER = "x-request-id"
 #: A client's request id is kept only when it is short and plain, so it is safe to log.
@@ -31,6 +32,9 @@ SECURITY_HEADERS: list[tuple[bytes, bytes]] = [
     (b"x-frame-options", b"DENY"),
     (b"referrer-policy", b"no-referrer"),
 ]
+
+#: FL-86: probes and scrapes are not traced; they would drown the requests that matter.
+UNTRACED = frozenset({"/health", "/ready", "/metrics"})
 
 log = logging.getLogger("fraudlens.api.access")
 errors = logging.getLogger("fraudlens.api")
@@ -47,17 +51,21 @@ def request_id_from(scope: Scope) -> str:
 
 
 class RequestContextMiddleware:
-    def __init__(self, app: ASGIApp, metrics: ApiMetrics) -> None:
+    def __init__(self, app: ASGIApp, metrics: ApiMetrics, tracer: Tracer | None = None) -> None:
         self.app = app
         self.metrics = metrics
+        self.tracer = tracer
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
         request_id = request_id_from(scope)
-        scope.setdefault("state", {})["request_id"] = request_id
+        span = self._span(scope, request_id)
+        scope.setdefault("state", {}).update(request_id=request_id, span=span)
         token = REQUEST_ID.set(request_id)
+        trace_token = TRACE_ID.set(span.trace_id if span else None)
+        failure: Exception | None = None
         started = time.perf_counter()
         status = 500
         response_started = False
@@ -75,7 +83,8 @@ class RequestContextMiddleware:
 
         try:
             await self.app(scope, receive, send_with_id)
-        except Exception:
+        except Exception as error:
+            failure = error
             errors.exception(
                 "unhandled error", extra={"request_id": request_id, "path": scope.get("path")}
             )
@@ -102,7 +111,21 @@ class RequestContextMiddleware:
                     "duration_ms": round(elapsed * 1000, 3),
                 },
             )
+            if span is not None:
+                span.end(route=route, status=status, error=failure)
+            TRACE_ID.reset(trace_token)
             REQUEST_ID.reset(token)
+
+    def _span(self, scope: Scope, request_id: str) -> RequestSpan | None:
+        path = scope.get("path", "")
+        if self.tracer is None or path in UNTRACED:
+            return None
+        headers = {
+            bytes(name).decode("latin-1"): bytes(value).decode("latin-1")
+            for name, value in scope.get("headers", [])
+            if name in (b"traceparent", b"tracestate")
+        }
+        return self.tracer.request(scope.get("method", ""), path, headers, request_id)
 
 
 def _route(scope: Scope) -> str:

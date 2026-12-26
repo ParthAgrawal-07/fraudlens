@@ -12,6 +12,7 @@ import logging
 from typing import TYPE_CHECKING
 
 from fraudlens.adapters.onnx_model import OnnxModel, tuned_options
+from fraudlens.adapters.otel_tracing import OtelTracer
 from fraudlens.adapters.redis_audit_log import RedisAuditLog
 from fraudlens.adapters.redis_cases import RedisCaseStore
 from fraudlens.adapters.redis_connection import connect
@@ -137,6 +138,17 @@ def build_idempotency_store(
         settings.redis_prefix,
         ttl_s=settings.idempotency_ttl_seconds,
         breaker=breaker,
+    )
+
+
+def build_tracer(settings: Settings) -> OtelTracer | None:
+    """FL-86: OpenTelemetry spans to ``FRAUDLENS_OTLP_ENDPOINT``, or None when it is empty."""
+    if not settings.otlp_endpoint:
+        return None
+    return OtelTracer.to_endpoint(
+        settings.otlp_endpoint,
+        sample_ratio=settings.trace_sample_ratio,
+        build=settings.build_sha,
     )
 
 
@@ -298,6 +310,7 @@ def build_app(settings: Settings | None = None) -> FastAPI:
         build=resolved.build_sha or None,
         idempotency=build_idempotency_store(resolved, build_breaker(resolved, "idempotency keys")),
         timeouts=Timeouts(resolved.request_timeout_seconds, resolved.body_timeout_seconds),
+        tracer=build_tracer(resolved),
     )
 
 
