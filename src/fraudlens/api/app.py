@@ -24,9 +24,10 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from prometheus_client import CONTENT_TYPE_LATEST, CollectorRegistry, generate_latest, multiprocess
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from fraudlens.api.compression import CompressionMiddleware
 from fraudlens.api.dashboard import dashboard_page
 from fraudlens.api.idempotency import IdempotencyKey, Idempotent
-from fraudlens.api.investigation import add_investigation_routes
+from fraudlens.api.investigation import StreamCursor, TrendsCache, add_investigation_routes
 from fraudlens.api.landing import landing_page
 from fraudlens.api.metrics import ApiMetrics
 from fraudlens.api.middleware import (
@@ -59,7 +60,8 @@ from fraudlens.core.idempotency import (
     IdempotencyKeyReusedError,
     IdempotencyStore,
 )
-from fraudlens.core.ports import AuditLog, Tracer
+from fraudlens.core.paging import read_page
+from fraudlens.core.ports import AuditLog, Cache, Tracer
 from fraudlens.core.scoring import (
     DuplicateTransactionError,
     InvalidPredictionError,
@@ -75,6 +77,8 @@ RETRY_AFTER = "1"
 ServiceFactory = Callable[[], ScoringService]
 #: FL-72: the largest request body accepted; a scoring request is about 2 KB.
 MAX_BODY_BYTES = 64 * 1024
+#: FL-88: the most audit entries one page looks at when it filters by action.
+AUDIT_SCAN = 10_000
 
 
 @dataclass(frozen=True, slots=True)
@@ -129,12 +133,14 @@ def create_app(
     idempotency: IdempotencyStore | None = None,
     timeouts: Timeouts = Timeouts(),
     tracer: Tracer | None = None,
+    cache: Cache | None = None,
+    trends_cache_s: int = 0,
 ) -> FastAPI:
     """The API. ``access`` (FL-72) sets authentication, roles and rate limits; None, as in
     most tests, is open access with no limit. ``audit`` (FL-73) records labels and refused
     requests. ``build`` (FL-79) is the git commit /health reports. ``idempotency`` (FL-83)
     keeps the answers of requests sent with an ``Idempotency-Key``. ``tracer`` (FL-86)
-    sends a span per request."""
+    sends a span per request. ``cache`` (FL-88) keeps risk trends for ``trends_cache_s``."""
     metrics = ApiMetrics()
     once = Idempotent(idempotency, metrics)
     guard = Guard(access or AccessPolicy(rate_per_minute=0))
@@ -158,6 +164,7 @@ def create_app(
     app.state.metrics = metrics
     app.state.guard = guard
     app.state.audit_record = audit_record
+    app.add_middleware(CompressionMiddleware)
     app.add_middleware(BodyLimitMiddleware, max_bytes=max_body_bytes, timeout_s=timeouts.body)
     app.add_middleware(RequestTimeoutMiddleware, seconds=timeouts.request)
     app.add_middleware(RequestContextMiddleware, metrics=metrics, tracer=tracer)
@@ -257,7 +264,9 @@ def create_app(
 
     _add_ops_routes(app, guard, metrics, build)
     _add_audit_route(app, guard, audit)
-    add_investigation_routes(app, guard, cases, audit_record, once)
+    add_investigation_routes(
+        app, guard, cases, audit_record, once, trends_cache=TrendsCache(cache, trends_cache_s)
+    )
 
     @app.get("/dashboard", include_in_schema=False, response_class=HTMLResponse)
     def dashboard() -> HTMLResponse:
@@ -318,15 +327,22 @@ def _add_audit_route(app: FastAPI, guard: Guard, audit: AuditLog | None) -> None
     def audit_trail(
         limit: int = Query(default=100, ge=1, le=1000),
         action: str | None = Query(default=None, max_length=32),
+        cursor: StreamCursor = None,
         _: Principal = Depends(guard.require(Permission.AUDIT)),  # noqa: B008
     ) -> AuditOut:
         """The newest audit entries (labels, access refusals), newest first (FL-73)."""
         if audit is None:
             return AuditOut(enabled=False, entries=[])
-        entries = audit.recent(limit if action is None else 1000)
-        if action is not None:
-            entries = [e for e in entries if e.get("action") == action][:limit]
-        return AuditOut(enabled=True, entries=[dict(e) for e in entries])
+        page = read_page(
+            audit.before,
+            lambda e: bool(e) and action in (None, e.get("action")),
+            limit=limit,
+            scan=AUDIT_SCAN,
+            cursor=cursor,
+        )
+        return AuditOut(
+            enabled=True, entries=[dict(e) for e in page.entries], next_cursor=page.next_cursor
+        )
 
 
 def _service(request: Request) -> ScoringService:

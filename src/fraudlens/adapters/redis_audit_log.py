@@ -56,15 +56,21 @@ class RedisAuditLog:
     def recent(self, count: int) -> Sequence[Mapping[str, Any]]:
         if count < 1:
             return []
-        rows = self.client.xrevrange(self.key, count=count) or []
-        entries: list[Mapping[str, Any]] = []
-        for stream_id, fields in rows:
-            if not fields or FIELD not in fields:
-                continue
-            entry = json.loads(fields[FIELD])
-            millis = int(str(stream_id).split("-", 1)[0])
-            entry["at"] = datetime.fromtimestamp(millis / 1000, UTC).isoformat()
-            entries.append(entry)
+        return [entry for _, entry in self._read(count, "+") if entry]
+
+    @reachable
+    def before(self, count: int, cursor: str | None) -> list[tuple[str, Mapping[str, Any]]]:
+        return self._read(count, f"({cursor}" if cursor else "+")
+
+    def _read(self, count: int, newest: str) -> list[tuple[str, Mapping[str, Any]]]:
+        entries: list[tuple[str, Mapping[str, Any]]] = []
+        for position, fields in self.client.xrevrange(self.key, max=newest, count=count) or []:
+            stream_id = str(position)
+            entry = json.loads(fields[FIELD]) if fields and FIELD in fields else {}
+            if entry:
+                millis = int(stream_id.split("-", 1)[0])
+                entry["at"] = datetime.fromtimestamp(millis / 1000, UTC).isoformat()
+            entries.append((stream_id, entry))
         return entries
 
     def purge(self) -> int:
