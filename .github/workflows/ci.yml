@@ -168,6 +168,10 @@ jobs:
             -d '{"transaction_id": 2, "amount": 49.5, "user_key": "ci-user-2", "product_cd": "W"}' > /dev/null
           docker exec api python -c "import importlib.util as u; assert not u.find_spec('torch') and not u.find_spec('mlflow')"
           curl -fsS localhost:8000/ready
+      - name: make scale-check (three instances behind the load balancer)
+        run: |
+          docker tag fraudlens-api:ci fraudlens-api:dev
+          make scale-check
       - name: API logs
         if: always()
         run: cat build/api.log || true; docker logs api || true

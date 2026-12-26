@@ -13,7 +13,7 @@ DATA_DIR ?= $(or $(FRAUDLENS_DATA_DIR),data)
 FIXTURE_DATA_DIR ?= build/fixture-data
 export FRAUDLENS_DATA_DIR := $(DATA_DIR)
 
-.PHONY: help api-key student-sweep eval-fresh test-browser install fmt lint typecheck arch test test-slow check docs-check data data-fixture splits eda eval-dummy features sequences train-lr train-transformer train-gru train-lgbm compare ensemble ensemble-check student skew bundle serve image load-test alerts-check backup restore backup-check replay drift retrain ab-analysis promote fixture-model release-bundle probe monitoring shap-report mlflow-ui clean bench-compare bench-models profile optimize-onnx bench-features bench-epoch
+.PHONY: help api-key student-sweep eval-fresh test-browser install fmt lint typecheck arch test test-slow check docs-check data data-fixture splits eda eval-dummy features sequences train-lr train-transformer train-gru train-lgbm compare ensemble ensemble-check student skew bundle serve image load-test alerts-check scale scale-check backup restore backup-check replay drift retrain ab-analysis promote fixture-model release-bundle probe monitoring shap-report mlflow-ui clean bench-compare bench-models profile optimize-onnx bench-features bench-epoch
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-14s %s\n", $$1, $$2}'
@@ -234,6 +234,13 @@ promote: ## Make the MLflow candidate the champion and rebuild bundle/ from it (
 
 monitoring: ## API + Redis + Prometheus (localhost:9090) + Grafana (localhost:3000, dashboard "FraudLens") + Jaeger traces (localhost:16686)
 	FRAUDLENS_OTLP_ENDPOINT=http://jaeger:4318/v1/traces docker compose --profile monitoring up --build -d
+
+REPLICAS ?= 3
+scale: ## API instances behind a load balancer on localhost:8000: make scale REPLICAS=5 (run make bundle first)
+	REPLICAS=$(REPLICAS) docker compose -f docker-compose.yml -f docker-compose.scale.yml up --build -d --wait redis api lb
+
+scale-check: ## Prove that three instances behave as one, in a throwaway Compose project (needs Docker and the fraudlens-api:dev image)
+	python3 scripts/scale/check_scale.py
 
 backup: ## Take a Redis snapshot now, on top of the daily one -> backups/fraudlens-<time>.rdb (needs docker compose up)
 	docker compose exec -T backup sh /backup_redis.sh "$$(date -u +%Y%m%dT%H%M%SZ)"

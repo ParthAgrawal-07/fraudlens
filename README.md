@@ -389,6 +389,8 @@ make serve                       # one worker on :8000 (WORKERS=2 for two); need
 curl -s localhost:8000/v1/score -H 'content-type: application/json' \
   -d '{"transaction_id": 1, "amount": 49.5, "user_key": "u1", "product_cd": "W"}'
 docker compose up --build        # the API image (no training dependencies) with Redis
+make scale                       # the same with three instances behind HAProxy (REPLICAS=5)
+make scale-check                 # proves they share limits and duplicates, and survive losing one
 make load-test                   # Locust at increasing rates -> docs/perf/v1-load.md
 ```
 
@@ -446,7 +448,8 @@ curl -s localhost:8000/v1/score -H "authorization: Bearer $KEY" -H 'content-type
 Without a valid key the API answers 401; with a key whose role lacks the permission,
 403. Each key (or client address, when authentication is off) may send 600 requests a
 minute with bursts of 60 (`FRAUDLENS_RATE_LIMIT_PER_MINUTE`, `FRAUDLENS_RATE_LIMIT_BURST`;
-0 turns the limit off), then gets 429 with `Retry-After`. Repeated invalid keys from one
+0 turns the limit off), then gets 429 with `Retry-After`. The limits are counted in Redis for
+all instances together. Repeated invalid keys from one
 address also get 429. Bodies over 64 KiB get 413.
 
 ### Analyst dashboard
@@ -661,7 +664,7 @@ Restart without candidate settings after promotion. See
 
 | When | Workflow | What runs | Why there |
 |---|---|---|---|
-| Every pull request and push to `main`, under 10 minutes | [`ci.yml`](.github/workflows/ci.yml) | `make check` (ruff, format, mypy --strict, import rules, unit, data-validation, behavioural, ONNX parity and API tests); pre-commit; Mermaid diagrams; browser tests of the demo page and dashboard in Chromium; the whole pipeline on the fixture (train, ensemble, student with parity check, skew through a Redis service, bundle), the API scoring a transaction, and the image building | Fast enough to wait for, and catches anything that breaks the code, the pipeline or the image |
+| Every pull request and push to `main`, under 10 minutes | [`ci.yml`](.github/workflows/ci.yml) | `make check` (ruff, format, mypy --strict, import rules, unit, data-validation, behavioural, ONNX parity and API tests); pre-commit; Mermaid diagrams; browser tests of the demo page and dashboard in Chromium; the whole pipeline on the fixture (train, ensemble, student with parity check, skew through a Redis service, bundle), the API scoring a transaction, the image building, and three instances of it behind a load balancer | Fast enough to wait for, and catches anything that breaks the code, the pipeline or the image |
 | Every night and on demand | [`nightly.yml`](.github/workflows/nightly.yml) | the 5,000-row skew test through a Testcontainers Redis; a retrain smoke run (`scripts/smoke_retrain.sh`: attack replay, drift report, retrain, A/B replay and analysis); a 60-second Locust run against the API container. Results go to the run summary and as artifacts | Each takes minutes or needs Docker; a nightly failure is caught within a day without slowing every PR |
 | CI passing on a push to `main` | [`deploy.yml`](.github/workflows/deploy.yml) | builds the API image from the commit with the newest release's bundle, smoke-tests it (open and with auth on), pushes it, deploys it to Render and checks `/health` and auth on the live service | Merged work goes live without waiting for a release (ADR-0028) |
 | A published GitHub release | [`release.yml`](.github/workflows/release.yml) | the same, with the release's code and bundle | A new model ships as a release (ADR-0018) |

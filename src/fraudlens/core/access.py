@@ -46,6 +46,8 @@ KEY_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 _HASH = re.compile(r"^[0-9a-f]{64}$")
 #: Generated keys carry this prefix so secret scanners and people recognise them.
 KEY_PREFIX = "flk_"
+#: Wrong keys an address may send at once, before auth_failures_per_minute applies.
+FAILURE_BURST = 10
 
 
 def hash_key(key: str) -> str:
