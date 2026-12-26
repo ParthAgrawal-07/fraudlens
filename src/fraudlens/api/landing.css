@@ -8,6 +8,7 @@ svg[viewBox="0 0 24 24"]{width:1.22em;height:1.22em}
 .line,.brand,nav,a,button,h3,.info,.badge,.bounds{display:flex;align-items:center;gap:9px}
 .line,.bounds{justify-content:space-between}
 header{background:white;border-bottom:1px solid var(--edge)}
+header{view-transition-name:site-header}
 header .wrap{height:72px}
 h1{font-size:23px;letter-spacing:-1px}
 nav{gap:24px}
@@ -90,6 +91,11 @@ details p{margin-top:12px}
 pre{overflow:auto;background:#f2f5fa;padding:15px;border-radius:8px;font-size:13px}
 footer{padding:8px 0 36px;flex-wrap:wrap;overflow-wrap:anywhere}
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+#health span{min-width:88px}
+.bar{display:block;height:11px;border-radius:6px;background:#ffffff26;animation:pulse 1s infinite alternate}
+@keyframes pulse{to{opacity:.45}}
+@media (prefers-reduced-motion:no-preference){@view-transition{navigation:auto}}
+@media (prefers-reduced-motion:reduce){.bar{animation:none}}
 @media(max-width:940px){
   .panel,details{padding:21px}
   .grid{gap:14px}

@@ -1,10 +1,13 @@
 :root{--ink:#142039;--muted:#596982;--edge:#dfe4ee;--accent:#4e4be3;--block:#d84f46;--review:#e0a12b}
 *{box-sizing:border-box}
+[hidden]{display:none!important}
+html{scrollbar-gutter:stable}
 body{margin:0;background:#f5f7fc;color:var(--ink);font:15px/1.5 system-ui,sans-serif}
 h1,h2,h3,p,ul{margin:0}
 .wrap{width:min(1180px,94%);margin:auto}
 .line{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 header{background:white;border-bottom:1px solid var(--edge)}
+header{view-transition-name:site-header}
 header .wrap{min-height:64px}
 h1{font-size:21px;letter-spacing:-.5px}
 h1 span{color:var(--muted);font-weight:500}
@@ -28,19 +31,50 @@ button.link{background:none;color:var(--accent);padding:4px}
 button:disabled{opacity:.6;cursor:wait}
 :focus-visible{outline:3px solid #818cf8;outline-offset:2px}
 .filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;align-items:end;margin-bottom:14px}
-.table{overflow-x:auto}
+/* The lists scroll inside their panel, so loading one never moves what is below it. */
+.table{overflow:auto;max-height:345px}
+.table.fixed{height:345px}
 table{width:100%;border-collapse:collapse;font-size:14px}
 th,td{text-align:left;padding:8px;border-bottom:1px solid var(--edge);white-space:nowrap}
-th{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.03em}
+td{height:46px}
+th{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.03em;
+  position:sticky;top:0;z-index:1;background:white}
 .pill{border-radius:99px;padding:2px 9px;font-size:12px;font-weight:600;background:#e0f6ee;color:#0d7a5b}
 .pill.review{background:#fdf1d8;color:#8a5a00}.pill.block{background:#fde3e1;color:#a3261e}
 .totals{display:flex;gap:24px;flex-wrap:wrap;margin-bottom:8px}
-.totals strong{display:block;font-size:22px}
-#chart{width:100%;height:160px;background:#fafbfe;border-radius:8px}
+.totals>div{min-width:72px}
+.totals strong{display:block;font-size:22px;font-variant-numeric:tabular-nums}
+.chart{position:relative;height:160px;margin-bottom:6px}
+#chart{display:block;width:100%;height:100%;background:#fafbfe;border-radius:8px}
+#chart-empty{position:absolute;inset:0;display:grid;place-content:center}
 .detail{border-top:1px solid var(--edge);margin-top:14px}
 #notes{padding-left:18px;margin-bottom:10px;font-size:14px}
 #case-form{display:grid;gap:10px;max-width:640px}
 .actions{display:flex;gap:8px;flex-wrap:wrap}
-.error{background:#fde3e1;color:#a3261e;border-radius:10px;padding:10px 14px;font-size:14px}
+.more{display:block;margin:12px auto}
+.empty{text-align:center;padding:14px;color:var(--muted);font-size:13px;white-space:normal}
+.empty strong{display:block;color:var(--ink);font-size:15px}
+.empty .link{font-size:13px}
+td.empty{height:138px;text-align:left}
+/* A wide table scrolls sideways on a phone; its message stays in view. */
+td.empty>div{position:sticky;left:0;width:min(100%,94vw - 50px);text-align:center}
+.saving{opacity:.6}
+/* Placeholders hold the space of what is loading; what was already shown only dims. */
+.bar{display:block;height:12px;width:70%;border-radius:6px}
+.bar,.totals:not([data-ready])[aria-busy=true] strong{color:transparent;background:#e6eaf3;border-radius:6px;
+  animation:arrive .2s .12s backwards,pulse 1.4s .4s infinite alternate}
+[data-ready][aria-busy=true]{opacity:.55;transition:opacity .2s .15s}
+/* Fixed, so a message never pushes the page down. */
+.error{position:fixed;z-index:2;bottom:16px;left:50%;transform:translateX(-50%);width:min(560px,92vw);
+  display:flex;align-items:center;justify-content:space-between;gap:12px;background:#fde3e1;color:#a3261e;
+  border:1px solid #f3b8b3;border-radius:10px;padding:10px 14px;font-size:14px;box-shadow:0 8px 24px #14203926}
+.error .link{color:inherit}
+@keyframes arrive{from{opacity:0}}
+@keyframes pulse{to{opacity:.55}}
+@media (prefers-reduced-motion:no-preference){
+  @view-transition{navigation:auto}
+  tr.new{animation:arrive .2s}
+}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 @media (max-width:640px){.panel{padding:16px}nav{gap:12px}}

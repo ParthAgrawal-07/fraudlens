@@ -48,6 +48,10 @@ follow [Semantic Versioning](https://semver.org/). Each story is a GitHub issue 
   gzip (FL-88, ADR-0026).
 - Daily Redis snapshots from a `backup` service in Docker Compose, `make backup`,
   `make restore`, and a CI job that restores a backup into a new Redis (FL-87, ADR-0031).
+- Dashboard: search runs once typing pauses, both lists have "Show older", placeholders
+  hold the space of what is loading, every empty list says what to do next, notes and
+  assignees show before the server answers and are taken back if it refuses, and pages and
+  case details cross-fade unless the system asks for less motion (FL-89).
 
 ### Delivery
 - Continuous deployment: when CI passes on a push to `main`, `deploy.yml` builds the API

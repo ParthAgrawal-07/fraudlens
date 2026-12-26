@@ -222,3 +222,147 @@ def test_dashboard_says_when_the_api_cannot_be_reached(browser: Any, open_url: s
     page.goto(open_url + "/dashboard")
     sync_api.expect(page.locator("#error")).to_contain_text("cannot be reached")
     page.close()
+
+
+# ---------------------------------------------------------------- FL-89: dashboard behaviour
+
+SHIFTS = """() => new Promise(done => new PerformanceObserver(list => done(list.getEntries()
+  .filter(e => !e.hadRecentInput).reduce((sum, e) => sum + e.value, 0)))
+  .observe({type: "layout-shift", buffered: true}) || setTimeout(() => done(0), 500))"""
+
+
+def _score(page: Any, url: str, count: int, **changes: Any) -> None:
+    for i in range(count):
+        body = {"transaction_id": 1000 + i, "user_key": "cust-1", "amount": 20 + i, **changes}
+        assert page.request.post(url + "/v1/score", data=body).ok
+
+
+def test_dashboard_says_what_to_do_when_there_is_nothing(browser: Any, open_url: str) -> None:
+    page = browser.new_page()
+    page.goto(open_url + "/dashboard")
+    sync_api.expect(page.locator("#results")).to_contain_text("No payments scored yet")
+    sync_api.expect(page.locator("#cases")).to_contain_text("No open cases")
+    sync_api.expect(page.locator("#chart-empty")).to_contain_text("No payments scored in")
+    _score(page, open_url, 1)
+    page.fill("#f-user", "nobody")
+    sync_api.expect(page.locator("#results")).to_contain_text("No match")
+    page.get_by_role("button", name="Clear the filters").click()
+    sync_api.expect(page.locator("#results")).to_contain_text("cust-1")
+    assert page.input_value("#f-user") == ""
+    page.close()
+
+
+def test_dashboard_waits_for_a_key_before_asking(browser: Any, secured_url: str) -> None:
+    page = browser.new_page()
+    calls: list[str] = []
+    page.on("request", lambda r: calls.append(r.url) if "/v1/" in r.url else None)
+    page.goto(secured_url + "/dashboard")
+    sync_api.expect(page.locator("#results")).to_contain_text("Enter your API key")
+    assert page.locator("#error").is_hidden()
+    assert calls == []
+    page.fill("#api-key", KEY)
+    page.locator("#api-key").blur()
+    sync_api.expect(page.locator("#results")).to_contain_text("No payments scored yet")
+    page.close()
+
+
+def test_dashboard_searches_once_when_typing_pauses(browser: Any, open_url: str) -> None:
+    page = browser.new_page()
+    _score(page, open_url, 1)
+    page.goto(open_url + "/dashboard")
+    sync_api.expect(page.locator("#results")).to_contain_text("cust-1")
+    calls: list[str] = []
+    page.on("request", lambda r: calls.append(r.url) if "/v1/transactions" in r.url else None)
+    page.locator("#f-user").press_sequentially("someone-else", delay=20)
+    sync_api.expect(page.locator("#results")).to_contain_text("No match")
+    assert len(calls) == 1
+    assert "user_key=someone-else" in calls[0]
+    page.close()
+
+
+def test_dashboard_holds_the_space_of_what_is_loading(browser: Any, open_url: str) -> None:
+    page = browser.new_page(viewport={"width": 1280, "height": 1400})
+    _score(page, open_url, 12)
+    waiting: list[Any] = []
+    page.route("**/v1/**", waiting.append)
+    page.goto(open_url + "/dashboard")
+    sync_api.expect(page.locator("#results .bar").first).to_be_visible()
+    sync_api.expect(page.locator("#cases .bar").first).to_be_visible()
+    page.unroute("**/v1/**")
+    for route in waiting:
+        route.continue_()
+    sync_api.expect(page.locator("#results tr")).to_have_count(12)
+    sync_api.expect(page.locator(".bar")).to_have_count(0)
+    assert page.evaluate(SHIFTS) < 0.02
+    page.close()
+
+
+def test_dashboard_loads_older_transactions(browser: Any, open_url: str) -> None:
+    page = browser.new_page()
+    _score(page, open_url, 53)
+    page.goto(open_url + "/dashboard")
+    rows = page.locator("#results tr")
+    sync_api.expect(rows).to_have_count(50)
+    page.locator("#results-more").click()
+    sync_api.expect(rows).to_have_count(53)
+    sync_api.expect(rows.last).to_contain_text("$20.00")
+    assert page.locator("#results-more").is_hidden()
+    page.close()
+
+
+def test_dashboard_shows_a_note_at_once_and_takes_it_back(browser: Any, open_url: str) -> None:
+    page = browser.new_page()
+    _score(page, open_url, 1)
+    page.goto(open_url + "/dashboard")
+    page.get_by_role("button", name="Open case").click()
+    sync_api.expect(page.locator("#detail-title")).to_contain_text("open")
+
+    waiting: list[Any] = []
+    page.route("**/v1/cases/*", waiting.append)
+    page.fill("#c-note", "Called the cardholder")
+    page.click("[data-action=save]")
+    sync_api.expect(page.locator("#notes li")).to_have_text("Saving · you: Called the cardholder")
+    assert page.input_value("#c-note") == ""
+    waiting.pop().continue_()
+    sync_api.expect(page.locator("#notes .saving")).to_have_count(0)
+    sync_api.expect(page.locator("#notes li")).to_contain_text("Called the cardholder")
+
+    page.fill("#c-note", "Second note")
+    page.click("[data-action=save]")
+    sync_api.expect(page.locator("#notes li")).to_have_count(2)
+    waiting.pop().fulfill(status=503, body="{}")
+    sync_api.expect(page.locator("#notes li")).to_have_count(1)
+    sync_api.expect(page.locator("#error")).to_contain_text("HTTP 503")
+    assert page.input_value("#c-note") == "Second note"
+    page.unroute("**/v1/cases/*")
+    page.click("[data-action=save]")
+    sync_api.expect(page.locator("#notes li")).to_have_count(2)
+    sync_api.expect(page.locator("#notes .saving")).to_have_count(0)
+    page.close()
+
+
+def test_a_resolution_waits_for_the_server(browser: Any, open_url: str) -> None:
+    """It records the payment's label, so the page never shows it before it is true."""
+    page = browser.new_page()
+    _score(page, open_url, 1)
+    page.goto(open_url + "/dashboard")
+    page.get_by_role("button", name="Open case").click()
+    sync_api.expect(page.locator("#detail-title")).to_contain_text("open")
+    waiting: list[Any] = []
+    page.route("**/v1/cases/*", waiting.append)
+    page.get_by_role("button", name="Confirm fraud").click()
+    sync_api.expect(page.get_by_role("button", name="Confirm fraud")).to_be_disabled()
+    sync_api.expect(page.locator("#detail-title")).to_contain_text("open")
+    waiting.pop().continue_()
+    sync_api.expect(page.locator("#detail-title")).to_contain_text("closed")
+    sync_api.expect(page.locator("#cases")).to_contain_text("No open cases")
+    page.close()
+
+
+def test_pages_cross_fade_only_when_motion_is_welcome(browser: Any, open_url: str) -> None:
+    for path in ("/", "/dashboard"):
+        page = browser.new_page()
+        css = page.request.get(open_url + path).text()
+        assert "@media (prefers-reduced-motion:no-preference)" in css
+        assert "@view-transition{navigation:auto}" in css
+        page.close()
