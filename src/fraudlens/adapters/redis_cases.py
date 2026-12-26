@@ -3,7 +3,8 @@
 ``<prefix>:case:<id>`` holds the case; ``<prefix>:cases`` is a sorted set of ids scored
 by opening time (newest first on read); ``<prefix>:case-txn:<transaction>`` points at the
 transaction's case while it is not closed, so a transaction has at most one open case
-(``SET NX``). Closed cases expire after ``retention_days``.
+(``SET NX``, in one script with the case itself, so a failure in between cannot leave a
+transaction pointing at a case that was never stored). Closed cases expire after ``retention_days``.
 """
 
 from __future__ import annotations
@@ -15,22 +16,39 @@ from typing import cast
 
 from redis import Redis
 
+from fraudlens.adapters.redis_connection import reachable
+from fraudlens.core.breaker import CircuitBreaker
 from fraudlens.core.cases import Case, CaseExistsError, CaseStatus, UnknownCaseError
 
 DAY_S = 86_400
+
+# KEYS: the transaction's pointer, the case, the index. ARGV: case id, case JSON, opened.
+_CREATE_SCRIPT = """
+if not redis.call('SET', KEYS[1], ARGV[1], 'NX') then return redis.call('GET', KEYS[1]) end
+redis.call('SET', KEYS[2], ARGV[2])
+redis.call('ZADD', KEYS[3], ARGV[3], ARGV[1])
+return ''
+"""
 
 
 class RedisCaseStore:
     """Implements :class:`fraudlens.core.cases.CaseStore`."""
 
     def __init__(
-        self, client: Redis, prefix: str = "fraudlens:v2", *, retention_days: float = 365
+        self,
+        client: Redis,
+        prefix: str = "fraudlens:v2",
+        *,
+        retention_days: float = 365,
+        breaker: CircuitBreaker | None = None,
     ) -> None:
         if retention_days <= 0:
             raise ValueError("retention_days must be positive")
         self.client = client
         self.prefix = prefix.rstrip(":")
         self.retention_s = int(retention_days * DAY_S)
+        self.breaker = breaker
+        self._create = client.register_script(_CREATE_SCRIPT)
 
     def _case(self, case_id: str) -> str:
         return f"{self.prefix}:case:{case_id}"
@@ -42,25 +60,27 @@ class RedisCaseStore:
     def _index(self) -> str:
         return f"{self.prefix}:cases"
 
+    @reachable
     def create(self, case: Case) -> Case:
-        if not self.client.set(self._txn(case.transaction_id), case.case_id, nx=True):
-            existing = cast("str | None", self.client.get(self._txn(case.transaction_id)))
+        opened = datetime.fromisoformat(case.opened_at).timestamp()
+        existing = self._create(
+            keys=[self._txn(case.transaction_id), self._case(case.case_id), self._index],
+            args=[case.case_id, json.dumps(case.to_dict()), opened],
+        )
+        if existing:
             raise CaseExistsError(
                 f"transaction {case.transaction_id} already has an open case {existing}"
             )
-        opened = datetime.fromisoformat(case.opened_at).timestamp()
-        pipe = self.client.pipeline()
-        pipe.set(self._case(case.case_id), json.dumps(case.to_dict()))
-        pipe.zadd(self._index, {case.case_id: opened})
-        pipe.execute()
         return case
 
+    @reachable
     def get(self, case_id: str) -> Case:
         raw = cast("str | None", self.client.get(self._case(case_id)))
         if raw is None:
             raise UnknownCaseError(f"no case {case_id}")
         return Case.from_dict(json.loads(raw))
 
+    @reachable
     def save(self, case: Case) -> None:
         pipe = self.client.pipeline()
         pipe.set(self._case(case.case_id), json.dumps(case.to_dict()))
@@ -69,6 +89,7 @@ class RedisCaseStore:
             pipe.expire(self._case(case.case_id), self.retention_s)
         pipe.execute()
 
+    @reachable
     def list(self, status: CaseStatus | None = None, limit: int = 50) -> Sequence[Case]:
         cases: list[Case] = []
         start = 0

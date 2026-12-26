@@ -572,8 +572,8 @@ First-time setup, once, in this order:
 2. Turn authentication on in the Render service's environment
    ([ADR-0023](docs/adr/0023-api-keys-roles-and-rate-limits.md)): `FRAUDLENS_API_KEYS`
    (entries from `make api-key`), `FRAUDLENS_AUTH_REQUIRED=true` and
-   `FRAUDLENS_TRUST_PROXY_HEADERS=true`. Visitors to the demo page then need a `scorer`
-   key.
+   `FRAUDLENS_TRUST_PROXY_HEADERS=true` (`render.yaml` names the header to trust). Visitors
+   to the demo page then need a `scorer` key.
 3. Save the API service's deploy hook URL as the `RENDER_DEPLOY_HOOK_URL` repository
    secret. Until it is set, both workflows only push the image. If the service has another
    address, set it as the `RENDER_SERVICE_URL` repository variable.

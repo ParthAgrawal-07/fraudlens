@@ -35,6 +35,11 @@ follow [Semantic Versioning](https://semver.org/). Each story is a GitHub issue 
   (FL-79, ADR-0028).
 
 ### Fixes
+- Rate limits and the failed-key lockout no longer believe the first `X-Forwarded-For`
+  entry, which a caller can forge: `FRAUDLENS_CLIENT_IP_HEADER` and
+  `FRAUDLENS_TRUSTED_PROXY_HOPS` choose the trusted address. Cases, search, trends and the
+  audit trail answer 503 with `Retry-After` instead of 500 when Redis is down, behind
+  circuits of their own (FL-82, ADR-0023, ADR-0024).
 - The nightly retrain smoke run turns the API's rate limit off and fails when any replayed
   request is not answered 200. Since FL-72 the limit had refused most of its traffic
   while the job still passed. `make replay` explains 429 answers, and `--fail-on-error`

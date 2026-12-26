@@ -87,7 +87,11 @@ def build_online_features(
     )
 
 
-def build_case_store(settings: Settings) -> RedisCaseStore:
+def build_breaker(settings: Settings, name: str) -> CircuitBreaker:
+    return CircuitBreaker(settings.breaker_failures, settings.breaker_reset_seconds, name=name)
+
+
+def build_case_store(settings: Settings, breaker: CircuitBreaker | None = None) -> RedisCaseStore:
     """FL-75: analysts' cases, next to the online features; closed cases expire with the
     audit retention."""
     return RedisCaseStore(
@@ -98,10 +102,11 @@ def build_case_store(settings: Settings) -> RedisCaseStore:
         ),
         settings.redis_prefix,
         retention_days=settings.audit_retention_days,
+        breaker=breaker,
     )
 
 
-def build_audit_log(settings: Settings) -> RedisAuditLog:
+def build_audit_log(settings: Settings, breaker: CircuitBreaker | None = None) -> RedisAuditLog:
     """The FL-73 audit trail: a Redis Stream next to the online features."""
     return RedisAuditLog(
         connect(
@@ -112,6 +117,7 @@ def build_audit_log(settings: Settings) -> RedisAuditLog:
         key=settings.audit_log_key,
         retention_days=settings.audit_retention_days,
         maxlen=settings.audit_maxlen,
+        breaker=breaker,
     )
 
 
@@ -125,6 +131,7 @@ def build_score_log(settings: Settings) -> RedisScoreLog | None:
         maxlen=settings.score_log_maxlen,
         socket_timeout=settings.redis_timeout_seconds,
         retention_days=settings.score_log_retention_days,
+        breaker=build_breaker(settings, "score log"),
     )
 
 
@@ -147,7 +154,7 @@ def build_scoring_service(
         bundle.feature_config,
         history=bundle.history,
         socket_timeout=settings.redis_timeout_seconds,
-        breaker=CircuitBreaker(settings.breaker_failures, settings.breaker_reset_seconds),
+        breaker=build_breaker(settings, "feature store"),
     )
     candidate, candidate_version, policy = _candidate(settings, bundle)
     return ScoringService(
@@ -260,12 +267,15 @@ def build_app(settings: Settings | None = None) -> FastAPI:
 
     resolved = settings or Settings()
     configure_logging(resolved.log_level)
+    # FL-82: cases and the audit trail share a circuit of their own, so trouble there never
+    # stops scoring.
+    records = build_breaker(resolved, "cases and audit")
     return create_app(
         lambda: start_scoring_service(resolved),
         access=build_access_policy(resolved),
         max_body_bytes=resolved.max_body_bytes,
-        audit=build_audit_log(resolved),
-        cases=build_case_store(resolved),
+        audit=build_audit_log(resolved, records),
+        cases=build_case_store(resolved, records),
         build=resolved.build_sha or None,
     )
 
@@ -282,6 +292,8 @@ def build_access_policy(settings: Settings) -> AccessPolicy:
         burst=settings.rate_limit_burst,
         auth_failures_per_minute=settings.auth_failures_per_minute,
         trust_proxy_headers=settings.trust_proxy_headers,
+        client_ip_header=settings.client_ip_header,
+        trusted_proxy_hops=settings.trusted_proxy_hops,
         public_metrics=settings.public_metrics,
     )
 

@@ -15,11 +15,13 @@ from redis.exceptions import ConnectionError as RedisConnectionError
 
 from fraudlens.adapters import redis_connection
 from fraudlens.adapters.redis_audit_log import RedisAuditLog
+from fraudlens.adapters.redis_cases import RedisCaseStore
 from fraudlens.adapters.redis_connection import connect
 from fraudlens.adapters.redis_score_log import RedisScoreLog
 from fraudlens.api.app import create_app
 from fraudlens.core.access import AccessPolicy, KeyRing, generate_key, hash_key
 from fraudlens.core.breaker import BreakerState, CircuitBreaker
+from fraudlens.core.cases import CaseExistsError, UnknownCaseError, open_case
 from fraudlens.core.features import FeatureStoreUnavailableError
 from fraudlens.core.scoring import ScoringService
 from fraudlens.core.serving import ServingBundle
@@ -262,3 +264,56 @@ def test_an_engine_without_reset_support_is_still_ready(make_service: ServiceFac
     service.engine = PingOnly()  # type: ignore[assignment]
     assert service.ready()
     assert service.store_resets == 0
+
+
+@pytest.mark.anyio
+async def test_analyst_routes_answer_503_when_redis_is_down(
+    make_service: ServiceFactory, server: fakeredis.FakeServer
+) -> None:
+    """FL-82: an outage on the case, audit or search path is a retryable 503, not a 500."""
+    redis = fakeredis.FakeRedis(server=server, decode_responses=True)
+
+    def factory() -> ScoringService:
+        service = make_service()
+        service.score_log = RedisScoreLog(redis, "scores")
+        return service
+
+    app = create_app(factory, audit=RedisAuditLog(redis, "audit"), cases=RedisCaseStore(redis, "t"))
+    async for client in _client(app):
+        server.connected = False
+        for path in ("/v1/cases", "/v1/cases/abc", "/v1/transactions", "/v1/trends", "/v1/audit"):
+            response = await client.get(path)
+            assert response.status_code == 503, path
+            assert response.json()["type"] == "/problems/feature-store-unavailable"
+            assert response.headers["retry-after"] == "1"
+        # Scoring keeps its own store and circuit, so it is not affected.
+        assert (await client.post("/v1/score", json=BODY)).is_success
+        server.connected = True
+
+
+def test_a_refusal_closes_a_half_open_circuit(server: fakeredis.FakeServer) -> None:
+    """An unknown id is an answer from Redis: the trial call must not leave it open."""
+    now = [0.0]
+    breaker = CircuitBreaker(failures=1, reset_after_s=5, clock=lambda: now[0])
+    client = fakeredis.FakeRedis(server=server, decode_responses=True)
+    store = RedisCaseStore(client, "t", breaker=breaker)
+    server.connected = False
+    with pytest.raises(FeatureStoreUnavailableError):
+        store.get("x")
+    server.connected = True
+    now[0] = 6.0
+    with pytest.raises(UnknownCaseError):
+        store.get("x")
+    assert breaker.state is BreakerState.CLOSED
+    assert list(store.list()) == []
+
+
+def test_a_case_is_stored_with_its_pointer_or_not_at_all() -> None:
+    client = fakeredis.FakeRedis(decode_responses=True)
+    store = RedisCaseStore(client, "t")
+    now = datetime(2026, 12, 25, tzinfo=UTC)
+    case = store.create(open_case(5, by="alice", now=now))
+    assert client.get("t:case-txn:5") == case.case_id
+    with pytest.raises(CaseExistsError, match=case.case_id):
+        store.create(open_case(5, by="bob", now=now))
+    assert [c.opened_by for c in store.list()] == ["alice"]

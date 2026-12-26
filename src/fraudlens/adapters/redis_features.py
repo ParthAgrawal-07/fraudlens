@@ -33,17 +33,16 @@ from __future__ import annotations
 import json
 import math
 import uuid
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from functools import wraps
 from typing import Any, cast
 
 from redis import Redis
 from redis.exceptions import RedisError
 
-from fraudlens.adapters.redis_connection import connect
+from fraudlens.adapters.redis_connection import connect, reachable
 from fraudlens.core.breaker import CircuitBreaker
 from fraudlens.core.features.definitions import (
     FEATURE_SPECS,
@@ -249,32 +248,6 @@ class _Hist:
     previous_us: int | None
 
 
-def _reachable[**P, R](method: Callable[P, R]) -> Callable[P, R]:
-    """Turn "Redis cannot be reached" into the core's :class:`FeatureStoreUnavailableError`.
-
-    With a circuit breaker (FL-73), an open circuit fails at once without calling Redis.
-    """
-
-    @wraps(method)
-    def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
-        breaker: CircuitBreaker | None = getattr(args[0], "breaker", None)
-        if breaker is not None and not breaker.allow():
-            msg = "the feature store circuit is open after repeated failures"
-            raise FeatureStoreUnavailableError(msg)
-        try:
-            result = method(*args, **kwargs)
-        except RedisError as error:
-            if breaker is not None:
-                breaker.failure()
-            msg = f"Redis operation failed ({type(error).__name__})"
-            raise FeatureStoreUnavailableError(msg) from error
-        if breaker is not None:
-            breaker.success()
-        return result
-
-    return wrapper
-
-
 class RedisOnlineFeatureEngine:
     """:class:`~fraudlens.core.features.online.OnlineFeatureEngine` backed by Redis.
 
@@ -354,14 +327,14 @@ class RedisOnlineFeatureEngine:
     def client(self) -> Redis:
         return self._client
 
-    @_reachable
+    @reachable
     def features(self, event: Event) -> dict[str, float | None]:
         """Values for ``event`` from state before its event time. Changes nothing."""
         values, _ = self._read(event, serving=False)
         self._last.set((dict(event), values))
         return values
 
-    @_reachable
+    @reachable
     def snapshot(self, event: Event) -> tuple[_Snapshot, list[HistoryItem]]:
         return self._read(event, serving=True)
 
@@ -468,7 +441,7 @@ class RedisOnlineFeatureEngine:
                 pipe.hget(self._key("seen", spec.entity, value, spec.source or ""), str(source))
                 plan.append(("seen", spec.name))
 
-    @_reachable
+    @reachable
     def observe(self, event: Event, features: Mapping[str, float | None] | None = None) -> None:
         """Publish all state atomically, rejecting stale snapshots and duplicate IDs."""
         t, txn = self._time(event), self._id(event)
@@ -549,7 +522,7 @@ class RedisOnlineFeatureEngine:
 
         return keys, args
 
-    @_reachable
+    @reachable
     def observe_label(
         self, transaction_id: int, is_fraud: bool, *, labelled_at: datetime | None = None
     ) -> bool:
@@ -586,7 +559,7 @@ class RedisOnlineFeatureEngine:
 
     # ------------------------------------------------------------------ extras
 
-    @_reachable
+    @reachable
     def history(self, event: Event) -> list[HistoryItem]:
         """The sequence entity's last ``history`` transactions strictly before ``event``.
 
@@ -612,7 +585,7 @@ class RedisOnlineFeatureEngine:
             items.append(HistoryItem(int(txn), int(score), data["event"], data["features"]))
         return items
 
-    @_reachable
+    @reachable
     def is_observed(self, transaction_id: int) -> bool:
         """Whether a transaction was observed and its label record is still kept.
 

@@ -67,10 +67,11 @@ class Guard:
 
     def client(self, request: Request) -> str:
         if self.policy.trust_proxy_headers:
-            forwarded = request.headers.get("x-forwarded-for", "")
-            first = forwarded.split(",")[0].strip()
-            if first:
-                return first[:_MAX_ADDRESS]
+            forwarded = self.policy.forwarded_client(
+                request.headers.getlist(self.policy.client_ip_header)
+            )
+            if forwarded is not None:
+                return forwarded
         host = request.client.host if request.client else "unknown"
         return host[:_MAX_ADDRESS]
 

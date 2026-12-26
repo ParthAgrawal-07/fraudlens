@@ -15,6 +15,9 @@ from typing import Any
 
 from redis import Redis
 
+from fraudlens.adapters.redis_connection import reachable
+from fraudlens.core.breaker import CircuitBreaker
+
 FIELD = "v"
 DAY_MS = 86_400_000
 
@@ -30,6 +33,7 @@ class RedisAuditLog:
         retention_days: float = 365,
         maxlen: int = 100_000,
         now_ms: Callable[[], int] = lambda: int(time.time() * 1000),
+        breaker: CircuitBreaker | None = None,
     ) -> None:
         if retention_days <= 0 or maxlen < 1:
             raise ValueError("retention_days and maxlen must be positive")
@@ -38,7 +42,9 @@ class RedisAuditLog:
         self.retention_ms = int(retention_days * DAY_MS)
         self.maxlen = maxlen
         self._now_ms = now_ms
+        self.breaker = breaker
 
+    @reachable
     def record(self, entry: Mapping[str, Any]) -> None:
         now = self._now_ms()
         payload = json.dumps(dict(entry), separators=(",", ":"), allow_nan=False, default=str)
@@ -46,6 +52,7 @@ class RedisAuditLog:
         self.client.xtrim(self.key, minid=str(now - self.retention_ms), approximate=False)
         self.client.xtrim(self.key, maxlen=self.maxlen, approximate=True)
 
+    @reachable
     def recent(self, count: int) -> Sequence[Mapping[str, Any]]:
         if count < 1:
             return []
