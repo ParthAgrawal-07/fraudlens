@@ -18,6 +18,12 @@ repos:
         entry: uv run check-yaml
         language: system
         types: [yaml]
+        exclude: ^docker-compose\.scale\.yml$
+      - id: check-yaml-compose  # syntax only: Compose's !reset tag is not standard YAML
+        name: check yaml (Compose tags)
+        entry: uv run check-yaml --unsafe
+        language: system
+        files: ^docker-compose\.scale\.yml$
       - id: check-toml
         name: check toml
         entry: uv run check-toml
