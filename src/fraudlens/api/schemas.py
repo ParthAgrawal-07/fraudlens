@@ -157,6 +157,9 @@ class LabelOut(BaseModel):
 class AuditOut(BaseModel):
     enabled: bool = Field(description="False when no audit log is configured.")
     entries: list[dict[str, Any]] = Field(description="Newest first; each has action, actor, at.")
+    next_cursor: str | None = Field(
+        default=None, description="Pass it as cursor to get the next, older page."
+    )
 
 
 class HealthOut(BaseModel):

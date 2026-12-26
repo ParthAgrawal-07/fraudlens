@@ -251,7 +251,11 @@ async def test_an_audit_outage_does_not_fail_the_label(make_service: ServiceFact
 @pytest.mark.anyio
 async def test_audit_reports_disabled_without_a_log(make_service: ServiceFactory) -> None:
     async for client in _client(create_app(make_service)):
-        assert (await client.get("/v1/audit")).json() == {"enabled": False, "entries": []}
+        assert (await client.get("/v1/audit")).json() == {
+            "enabled": False,
+            "entries": [],
+            "next_cursor": None,
+        }
 
 
 def test_an_engine_without_reset_support_is_still_ready(make_service: ServiceFactory) -> None:

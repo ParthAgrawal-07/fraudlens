@@ -17,6 +17,11 @@ class ScoreLog(Protocol):
         """The latest ``count`` entries, oldest first."""
         ...
 
+    def before(self, count: int, cursor: str | None) -> Sequence[tuple[str, Mapping[str, Any]]]:
+        """Up to ``count`` entries older than ``cursor`` (None: from the newest), newest
+        first, each with its own cursor (FL-88)."""
+        ...
+
 
 class AuditLog(Protocol):
     """FL-73: an append-only record of who changed what (labels, cases, access refusals).
@@ -31,4 +36,9 @@ class AuditLog(Protocol):
 
     def recent(self, count: int) -> Sequence[Mapping[str, Any]]:
         """The latest ``count`` entries, newest first."""
+        ...
+
+    def before(self, count: int, cursor: str | None) -> Sequence[tuple[str, Mapping[str, Any]]]:
+        """Up to ``count`` entries older than ``cursor`` (None: from the newest), newest
+        first, each with its own cursor (FL-88)."""
         ...

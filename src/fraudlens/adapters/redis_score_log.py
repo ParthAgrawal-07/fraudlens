@@ -83,5 +83,13 @@ class RedisScoreLog:
                 entries.append(json.loads(fields[FIELD]))
         return entries
 
+    @reachable
+    def before(self, count: int, cursor: str | None) -> list[tuple[str, Mapping[str, Any]]]:
+        rows = self.client.xrevrange(self.key, max=f"({cursor}" if cursor else "+", count=count)
+        return [
+            (str(position), json.loads(fields[FIELD]) if fields and FIELD in fields else {})
+            for position, fields in rows or []
+        ]
+
     def clear(self) -> None:
         self.client.delete(self.key)

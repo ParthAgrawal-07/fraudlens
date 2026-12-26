@@ -9,6 +9,7 @@ authors = [{ name = "Parth Agrawal" }]
 requires-python = ">=3.12,<3.13"
 dependencies = [
     # serving: what the scoring API image installs (`uv sync --no-default-groups`)
+    "brotli>=1.1",
     "fastapi>=0.120",
     "numpy>=2.2",
     "onnxruntime>=1.32.0",
@@ -104,7 +105,7 @@ enable_error_code = ["ignore-without-code", "redundant-expr", "truthy-bool"]
 plugins = ["pydantic.mypy"]
 
 [[tool.mypy.overrides]]
-module = ["mlflow", "mlflow.*", "kagglehub", "kagglehub.*", "sklearn", "sklearn.*", "pandas", "pandas.*", "lightgbm", "lightgbm.*", "optuna", "optuna.*", "shap", "shap.*", "onnxruntime", "onnxruntime.*", "scipy", "scipy.*"]
+module = ["brotli", "mlflow", "mlflow.*", "kagglehub", "kagglehub.*", "sklearn", "sklearn.*", "pandas", "pandas.*", "lightgbm", "lightgbm.*", "optuna", "optuna.*", "shap", "shap.*", "onnxruntime", "onnxruntime.*", "scipy", "scipy.*"]
 ignore_missing_imports = true
 
 # ---------------------------------------------------------------- pytest
