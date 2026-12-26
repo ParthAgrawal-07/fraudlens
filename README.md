@@ -196,6 +196,7 @@ the real-data numbers are still to be filled.
 | [0027](docs/adr/0027-direct-explanations-and-browser-tests.md) | Direct explanations by occlusion, and browser regression tests |
 | [0028](docs/adr/0028-deploy-on-merge-to-main.md) | Deploy every passing push to main |
 | [0029](docs/adr/0029-idempotency-keys.md) | Idempotency keys that return the first answer |
+| [0030](docs/adr/0030-opentelemetry-tracing.md) | OpenTelemetry traces, one span per request |
 
 ## Testing strategy
 

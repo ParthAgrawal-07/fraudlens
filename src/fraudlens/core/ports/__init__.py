@@ -17,6 +17,7 @@ from fraudlens.core.ports.models import (
     TensorModel,
 )
 from fraudlens.core.ports.monitoring import AuditLog, ScoreLog
+from fraudlens.core.ports.tracing import RequestSpan, Tracer
 
 __all__ = [
     "AuditLog",
@@ -28,7 +29,9 @@ __all__ = [
     "Model",
     "ModelRegistry",
     "RawDataDownloader",
+    "RequestSpan",
     "ScoreLog",
     "TensorInputs",
     "TensorModel",
+    "Tracer",
 ]
