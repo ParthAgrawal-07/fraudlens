@@ -19,8 +19,6 @@
     <input id="api-key" type="password" autocomplete="off" spellcheck="false" placeholder="flk_..." aria-describedby="key-note">
     <p id="key-note" class="small">Needs the analyst or admin role. It stays in this tab only.</p>
   </div>
-  <p id="error" class="error" role="alert" hidden></p>
-
   <section class="panel" aria-labelledby="trends-title">
     <div class="line">
       <h2 id="trends-title">Risk trend</h2>
@@ -28,8 +26,15 @@
         <select id="hours"><option value="6">6 hours</option><option value="24" selected>24 hours</option><option value="168">7 days</option></select>
       </label>
     </div>
-    <div id="totals" class="totals" aria-live="polite"></div>
-    <svg id="chart" role="img" aria-labelledby="chart-desc" viewBox="0 0 720 160" preserveAspectRatio="none"></svg>
+    <div id="totals" class="totals" aria-live="polite" aria-busy="true">
+      <div><strong data-total="total">–</strong><span class="small">Scored</span></div>
+      <div><strong data-total="review">–</strong><span class="small">Reviews</span></div>
+      <div><strong data-total="block">–</strong><span class="small">Blocks</span></div>
+    </div>
+    <div class="chart">
+      <svg id="chart" role="img" aria-labelledby="chart-desc" viewBox="0 0 720 160" preserveAspectRatio="none"></svg>
+      <div id="chart-empty" hidden></div>
+    </div>
     <p id="chart-desc" class="small">Reviews and blocks per period, newest on the right.</p>
   </section>
 
@@ -43,11 +48,11 @@
       <label>Minimum risk<input id="f-min" type="number" min="0" max="1" step="0.01" value="0"></label>
       <button type="submit">Search</button>
     </form>
-    <div class="table"><table>
+    <div class="table fixed"><table>
       <caption class="sr-only">Matching transactions, newest first</caption>
       <thead><tr><th>Time</th><th>Transaction</th><th>User</th><th>Amount</th><th>Risk</th><th>Decision</th><th>Top reasons</th><th></th></tr></thead>
-      <tbody id="results"><tr><td colspan="8" class="small">Search to list scored transactions.</td></tr></tbody>
-    </table></div>
+      <tbody id="results"></tbody>
+    </table><button type="button" id="results-more" class="quiet more" hidden>Show older</button></div>
   </section>
 
   <section class="panel" aria-labelledby="cases-title">
@@ -61,9 +66,9 @@
       <caption class="sr-only">Cases, newest first</caption>
       <thead><tr><th>Case</th><th>Transaction</th><th>Risk</th><th>Status</th><th>Assignee</th><th>Opened</th><th></th></tr></thead>
       <tbody id="cases"></tbody>
-    </table></div>
+    </table><button type="button" id="cases-more" class="quiet more" hidden>Show older</button></div>
     <div id="detail" class="detail" hidden>
-      <h3 id="detail-title"></h3>
+      <h3 id="detail-title" tabindex="-1"></h3>
       <ul id="notes"></ul>
       <form id="case-form">
         <label>Note<textarea id="c-note" maxlength="2000" rows="2"></textarea></label>
@@ -78,6 +83,7 @@
       </form>
     </div>
   </section>
+  <div id="error" class="error" role="alert" hidden><span id="error-text"></span><button type="button" id="error-close" class="link">Dismiss</button></div>
   <p id="status" class="sr-only" role="status" aria-atomic="true"></p>
 </main>
 <script>__SCRIPT__</script>

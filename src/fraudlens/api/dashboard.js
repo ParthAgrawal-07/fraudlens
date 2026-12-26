@@ -2,7 +2,11 @@
 const el = id => document.getElementById(id);
 const fmtPct = p => p == null ? "n/a" : (100 * p).toFixed(1) + "%";
 const fmtTime = s => s ? new Date(s).toLocaleString([], {dateStyle:"short", timeStyle:"short"}) : "";
-let current = null;
+const plural = (n, word) => n.toLocaleString() + " " + word + (n === 1 ? "" : "s");
+let current = null;       // the open case, as the server last told it
+const unsaved = [];       // changes shown before the server has answered (FL-89)
+let saves = Promise.resolve();
+let resolving = null;     // the case whose resolution is on its way
 
 function text(tag, value, cls) {
   const node = document.createElement(tag);
@@ -13,6 +17,27 @@ function text(tag, value, cls) {
 
 function pill(decision) { return text("span", decision || "n/a", "pill " + (decision || "")); }
 
+function button(label, action, cls = "link") {
+  const node = text("button", label, cls);
+  node.type = "button";
+  node.addEventListener("click", action);
+  return node;
+}
+
+/** What a list says when it has nothing to show, and the way on from there. */
+function message(title, detail, ...actions) {
+  const node = document.createElement("div");
+  node.className = "empty";
+  node.append(text("strong", title), detail, " ", ...actions);
+  return node;
+}
+
+function scoreLink() {
+  const link = text("a", "Score a payment");
+  link.href = "/";
+  return link;
+}
+
 function headers() {
   const h = {"content-type": "application/json"};
   const key = el("api-key").value.trim();
@@ -20,43 +45,248 @@ function headers() {
   return h;
 }
 
-function fail(message) {
-  el("error").textContent = message;
+const needsKey = () => !el("key-field").hidden && !el("api-key").value.trim();
+
+function fail(reason) {
+  el("error-text").textContent = reason;
   el("error").hidden = false;
-  throw new Error(message);
+  throw new Error(reason);
 }
 
-async function api(path, options = {}) {
+async function api(path, options = {}, newer = null) {
   el("error").hidden = true;
+  const limit = AbortSignal.timeout(20000);
   let response;
   try {
     response = await fetch(path, {
-      ...options, headers: headers(), cache: "no-store", signal: AbortSignal.timeout(20000)
+      ...options, headers: {...headers(), ...options.headers}, cache: "no-store",
+      signal: newer ? AbortSignal.any([limit, newer]) : limit
     });
   } catch (error) {
+    if (newer?.aborted) throw error;  // a newer request took over: nothing to report
     fail(error.name === "TimeoutError"
       ? "The API did not answer in 20 seconds. Try again."
       : "The API cannot be reached. Check your connection and try again.");
   }
   const data = await response.json().catch(() => null);
+  if (newer?.aborted) throw newer.reason;
   if (!response.ok) {
     fail("HTTP " + response.status + ": " + ((data && (data.detail || data.title)) || "Request failed"));
   }
   return data;
 }
 
-async function loadTrends() {
-  const data = await api("/v1/trends?hours=" + el("hours").value + "&bucket_minutes=" + (el("hours").value > 24 ? 360 : 60));
-  const buckets = data.buckets;
-  const sum = key => buckets.reduce((n, b) => n + b[key], 0);
-  const totals = el("totals");
-  totals.replaceChildren();
-  for (const [label, value] of [["Scored", sum("total")], ["Reviews", sum("review")], ["Blocks", sum("block")]]) {
-    const box = document.createElement("div");
-    box.append(text("strong", value.toLocaleString()), text("span", label, "small"));
-    totals.append(box);
+/** A change, with a key that makes sending it again safe (FL-83). */
+function change(method, path, body) {
+  const key = "ui-" + Date.now() + "-" + Math.random().toString(36).slice(2);
+  return api(path, {method, body: JSON.stringify(body), headers: {"idempotency-key": key}});
+}
+
+/** Only the newest request of each kind counts; asking again cancels the one before. */
+const running = {};
+function newest(name) {
+  running[name]?.abort();
+  running[name] = new AbortController();
+  return running[name].signal;
+}
+
+function busy(node, on) { node.setAttribute("aria-busy", String(on)); }
+
+/** Draw a change as a short cross-fade where the browser can and motion is welcome. */
+function transition(draw) {
+  if (!document.startViewTransition || matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    draw();
+    return;
   }
+  const view = document.startViewTransition(draw);
+  view.ready.catch(() => {});  // skipped, e.g. in a background tab: the change is still drawn
+}
+
+// ---------------------------------------------------------------- lists
+
+/** A table that loads a page at a time. `path` and `row` say what; `none` what to say if empty. */
+class List {
+  constructor(id, columns, {path, rows, row, none}) {
+    Object.assign(this, {id, columns, path, rows, row, none});
+    this.items = [];
+    this.cursor = null;
+    this.scanned = 0;
+    this.body = el(id);
+    this.more = el(id + "-more");
+    this.more.addEventListener("click", () => this.load(true));
+  }
+
+  /** Placeholder rows of the real height the first time; later the old rows stay until the new. */
+  wait() {
+    busy(this.body, true);
+    if (this.body.hasAttribute("data-ready")) return;
+    this.body.replaceChildren(...Array.from({length: 5}, () => {
+      const row = document.createElement("tr");
+      row.setAttribute("aria-hidden", "true");
+      for (let i = 0; i < this.columns; i += 1) row.insertCell().append(text("span", "", "bar"));
+      return row;
+    }));
+  }
+
+  say(node) {
+    const row = document.createElement("tr");
+    const cell = row.insertCell();
+    cell.colSpan = this.columns;
+    cell.className = "empty";
+    node.className = "";
+    cell.append(node);
+    this.body.replaceChildren(row);
+  }
+
+  draw(from = 0) {
+    if (!this.body.hasAttribute("data-ready")) return;
+    if (from === 0) this.body.replaceChildren();
+    for (const item of this.items.slice(from)) this.body.append(this.row(item));
+    if (!this.items.length) this.say(this.none(this));
+    this.more.hidden = !this.cursor;
+  }
+
+  async load(older = false) {
+    const signal = newest(this.id);
+    if (needsKey()) {
+      this.reset();
+      this.say(message("Enter your API key", "The analyst or admin key goes in the field at the top."));
+      return;
+    }
+    this.wait();
+    this.more.disabled = true;
+    try {
+      const data = await api(this.path(older ? this.cursor : null), {}, signal);
+      const rows = this.rows(data);
+      const from = older ? this.items.length : 0;
+      this.items = older ? [...this.items, ...rows] : rows;
+      this.scanned = (older ? this.scanned : 0) + (data.scanned || 0);
+      this.cursor = data.next_cursor;
+      this.body.setAttribute("data-ready", "");
+      this.draw(from);
+      for (const row of [...this.body.rows].slice(from)) row.classList.add("new");
+      el("status").textContent = plural(this.items.length, this.id === "cases" ? "case" : "transaction") + " listed";
+    } catch (error) {
+      if (signal.aborted) return;
+      if (!this.body.hasAttribute("data-ready")) {
+        this.say(message("This did not load", "", button("Try again", () => this.load())));
+      }
+    } finally {
+      if (!signal.aborted) {
+        busy(this.body, false);
+        this.more.disabled = false;
+      }
+    }
+  }
+
+  reset() {
+    this.items = [];
+    this.cursor = null;
+    this.body.removeAttribute("data-ready");
+    busy(this.body, false);
+    this.more.hidden = true;
+  }
+}
+
+const query = values => new URLSearchParams(
+  Object.entries(values).filter(([, value]) => value !== "" && value != null)).toString();
+
+const filters = () => ({
+  transaction_id: el("f-txn").value,
+  user_key: el("f-user").value.trim(),
+  device_key: el("f-device").value.trim(),
+  decision: el("f-decision").value,
+  min_probability: Number(el("f-min").value) ? el("f-min").value : ""
+});
+
+const results = new List("results", 8, {
+  path: cursor => "/v1/transactions?" + query({...filters(), cursor}),
+  rows: data => data.entries,
+  row: e => {
+    const row = document.createElement("tr");
+    const decision = document.createElement("td");
+    decision.append(pill(e.decision));
+    const action = document.createElement("td");
+    action.append(button("Open case", event => openCase(e.transaction_id, event.currentTarget)));
+    row.append(text("td", fmtTime(e.event_time)), text("td", e.transaction_id), text("td", e.user_key || ""),
+      text("td", e.amount == null ? "" : "$" + Number(e.amount).toFixed(2)), text("td", fmtPct(e.fraud_probability)),
+      decision, text("td", e.top_reasons || ""), action);
+    return row;
+  },
+  none: list => {
+    if (!Object.values(filters()).some(Boolean)) {
+      return message("No payments scored yet", "Each scored payment is listed here.", scoreLink());
+    }
+    const clear = button("Clear the filters", () => { el("search").reset(); results.load(); });
+    const looked = "Looked at the " + plural(list.scanned, "newest score") + ".";
+    return list.cursor
+      ? message("No match so far", looked + " Show older looks further back.", clear)
+      : message("No match", looked, clear);
+  }
+});
+
+const cases = new List("cases", 7, {
+  path: cursor => "/v1/cases?" + query({status: el("case-status").value, cursor}),
+  rows: data => data.cases,
+  row: saved => {
+    const c = withUnsaved(saved);
+    const row = document.createElement("tr");
+    const action = document.createElement("td");
+    action.append(button("View", () => transition(() => showCase(saved))));
+    row.append(text("td", c.case_id), text("td", c.transaction_id), text("td", fmtPct(c.fraud_probability)),
+      text("td", c.status + (c.resolution ? " (" + c.resolution + ")" : "")), text("td", c.assignee || ""),
+      text("td", fmtTime(c.opened_at)), action);
+    return row;
+  },
+  none: () => {
+    const status = el("case-status").value;
+    return message(status ? "No " + (status === "investigating" ? "cases under investigation" : status + " cases") : "No cases yet",
+      status === "closed" ? "A case closes when you confirm fraud, mark it legitimate or close it as inconclusive."
+        : "Open one from a transaction above.");
+  }
+});
+
+// ---------------------------------------------------------------- risk trend
+
+async function loadTrends() {
+  const signal = newest("trends");
+  const totals = el("totals");
   const svg = el("chart");
+  const note = el("chart-empty");
+  const say = node => { note.replaceChildren(node); note.hidden = false; };
+  if (needsKey()) {
+    busy(totals, false);
+    say(message("Enter your API key", "The trend shows once the key is in."));
+    return;
+  }
+  busy(totals, true);
+  busy(svg, true);
+  const hours = Number(el("hours").value);
+  let data;
+  try {
+    data = await api("/v1/trends?hours=" + hours + "&bucket_minutes=" + (hours > 24 ? 360 : 60), {}, signal);
+  } catch {
+    if (signal.aborted) return;
+    busy(totals, false);
+    busy(svg, false);
+    if (!totals.hasAttribute("data-ready")) say(message("This did not load", "", button("Try again", loadTrends)));
+    return;
+  }
+  busy(totals, false);
+  busy(svg, false);
+  for (const node of [totals, svg]) node.setAttribute("data-ready", "");
+  const sum = key => data.buckets.reduce((n, b) => n + b[key], 0);
+  for (const node of totals.querySelectorAll("[data-total]")) {
+    node.textContent = sum(node.dataset.total).toLocaleString();
+  }
+  const span = "the last " + (hours > 24 ? hours / 24 + " days" : hours + " hours");
+  note.hidden = true;
+  if (!sum("total")) say(message("No payments scored in " + span, "", scoreLink()));
+  else if (!sum("review") && !sum("block")) say(message("Nothing to review", "Every payment in " + span + " was approved."));
+  drawTrend(svg, data.buckets);
+}
+
+function drawTrend(svg, buckets) {
   svg.replaceChildren();
   const max = Math.max(1, ...buckets.map(b => b.review + b.block));
   const width = 720 / Math.max(1, buckets.length);
@@ -80,117 +310,152 @@ async function loadTrends() {
   });
 }
 
-async function runSearch() {
-  const params = new URLSearchParams();
-  const add = (name, value) => { if (value !== "" && value != null) params.set(name, value); };
-  add("transaction_id", el("f-txn").value);
-  add("user_key", el("f-user").value.trim());
-  add("device_key", el("f-device").value.trim());
-  add("decision", el("f-decision").value);
-  add("min_probability", el("f-min").value || "0");
-  const data = await api("/v1/transactions?" + params);
-  const body = el("results");
-  body.replaceChildren();
-  if (!data.entries.length) {
-    const row = document.createElement("tr");
-    const cell = text("td", "No match in the " + data.scanned.toLocaleString() + " newest scores.", "small");
-    cell.colSpan = 8;
-    row.append(cell);
-    body.append(row);
-  }
-  for (const e of data.entries) {
-    const row = document.createElement("tr");
-    const decision = document.createElement("td");
-    decision.append(pill(e.decision));
-    const action = document.createElement("td");
-    const open = text("button", "Open case", "link");
-    open.type = "button";
-    open.addEventListener("click", () => openCase(e.transaction_id));
-    action.append(open);
-    row.append(text("td", fmtTime(e.event_time)), text("td", e.transaction_id), text("td", e.user_key || ""),
-      text("td", e.amount == null ? "" : "$" + Number(e.amount).toFixed(2)), text("td", fmtPct(e.fraud_probability)),
-      decision, text("td", e.top_reasons || ""), action);
-    body.append(row);
-  }
-  el("status").textContent = data.entries.length + " transactions found";
-}
+// ---------------------------------------------------------------- one case
 
-async function openCase(transactionId) {
+async function openCase(transactionId, trigger) {
+  trigger.disabled = true;
   try {
-    const created = await api("/v1/cases", {method: "POST", body: JSON.stringify({transaction_id: transactionId})});
+    const created = await change("POST", "/v1/cases", {transaction_id: transactionId});
     el("status").textContent = "Case " + created.case_id + " opened";
     el("case-status").value = "open";
-    await loadCases();
-    showCase(created);
-  } catch { /* the error banner explains it */ }
+    await cases.load();
+    transition(() => {
+      showCase(created);
+      el("detail-title").focus({preventScroll: true});
+      el("detail").scrollIntoView({block: "nearest"});
+    });
+  } catch { /* the error banner explains it */ } finally {
+    trigger.disabled = false;
+  }
 }
 
-async function loadCases() {
-  const status = el("case-status").value;
-  const data = await api("/v1/cases" + (status ? "?status=" + status : ""));
-  const body = el("cases");
-  body.replaceChildren();
-  if (!data.cases.length) {
-    const row = document.createElement("tr");
-    const cell = text("td", "No cases.", "small");
-    cell.colSpan = 7;
-    row.append(cell);
-    body.append(row);
-  }
-  for (const c of data.cases) {
-    const row = document.createElement("tr");
-    const action = document.createElement("td");
-    const view = text("button", "View", "link");
-    view.type = "button";
-    view.addEventListener("click", () => showCase(c));
-    action.append(view);
-    row.append(text("td", c.case_id), text("td", c.transaction_id), text("td", fmtPct(c.fraud_probability)),
-      text("td", c.status + (c.resolution ? " (" + c.resolution + ")" : "")), text("td", c.assignee || ""),
-      text("td", fmtTime(c.opened_at)), action);
-    body.append(row);
-  }
+/** The case with the notes and assignee that are still on their way to the server. */
+function withUnsaved(c) {
+  const mine = unsaved.filter(change => change.case_id === c.case_id);
+  return {
+    ...c,
+    assignee: mine.reduce((name, change) => change.assignee ?? name, c.assignee),
+    notes: [...c.notes, ...mine.filter(change => change.note)
+      .map(change => ({at: change.at, by: "you", text: change.note, saving: true}))]
+  };
 }
 
 function showCase(c) {
   current = c;
   el("detail").hidden = false;
-  el("detail-title").textContent = "Case " + c.case_id + " · transaction " + c.transaction_id + " · " + c.status;
-  const notes = el("notes");
-  notes.replaceChildren(...c.notes.map(n => text("li", fmtTime(n.at) + " · " + n.by + ": " + n.text)));
-  if (!c.notes.length) notes.append(text("li", "No notes yet.", "small"));
-  el("c-assignee").value = c.assignee || "";
-  const closed = c.status === "closed";
-  for (const button of el("case-form").querySelectorAll("button")) button.disabled = closed;
+  el("c-note").value = "";
+  el("c-assignee").value = withUnsaved(c).assignee || "";
+  drawCase();
 }
 
-async function changeCase(extra) {
-  if (!current) return;
-  const body = {...extra};
+function drawCase() {
+  const c = withUnsaved(current);
+  el("detail-title").textContent = "Case " + c.case_id + " · transaction " + c.transaction_id + " · " + c.status;
+  el("notes").replaceChildren(...c.notes.map(n =>
+    text("li", (n.saving ? "Saving" : fmtTime(n.at)) + " · " + n.by + ": " + n.text, n.saving ? "saving" : "")));
+  if (!c.notes.length) {
+    el("notes").append(text("li", c.status === "closed" ? "Closed without a note." : "No notes yet. Write down what you checked.", "small"));
+  }
+  for (const node of el("case-form").querySelectorAll("button")) {
+    node.disabled = c.status === "closed" || resolving === c.case_id;
+  }
+}
+
+/** Put a case the server answered with in the list, without asking for the list again. */
+function place(c) {
+  const status = el("case-status").value;
+  cases.items = cases.items.flatMap(item =>
+    item.case_id !== c.case_id ? [item] : status && c.status !== status ? [] : [c]);
+  cases.draw();
+}
+
+function typed() {
   const note = el("c-note").value.trim();
   const assignee = el("c-assignee").value.trim();
-  if (note) body.note = note;
-  if (assignee && assignee !== current.assignee) body.assignee = assignee;
-  try {
-    const updated = await api("/v1/cases/" + current.case_id, {method: "PATCH", body: JSON.stringify(body)});
-    el("c-note").value = "";
-    el("status").textContent = "Case " + updated.case_id + " " + updated.status;
-    showCase(updated);
-    await loadCases();
-  } catch { /* the error banner explains it */ }
+  return {...(note && {note}), ...(assignee && assignee !== withUnsaved(current).assignee && {assignee})};
 }
 
-el("search").addEventListener("submit", e => { e.preventDefault(); runSearch().catch(() => {}); });
-el("hours").addEventListener("change", () => loadTrends().catch(() => {}));
-el("case-status").addEventListener("change", () => loadCases().catch(() => {}));
-el("case-form").addEventListener("submit", e => { e.preventDefault(); changeCase({}); });
-for (const button of document.querySelectorAll("[data-resolve]")) {
-  button.addEventListener("click", () => changeCase({resolution: button.dataset.resolve}));
+/** Notes and assignees show at once and are taken back if the server refuses them. */
+function save() {
+  if (!current) return;
+  const body = typed();
+  if (!body.note && !body.assignee) {
+    el("status").textContent = "Nothing to save yet";
+    el("c-note").focus();
+    return;
+  }
+  const case_id = current.case_id;
+  const mine = {...body, case_id, at: new Date().toISOString()};
+  unsaved.push(mine);
+  el("c-note").value = "";
+  drawCase();
+  cases.draw();
+  // One after the other: each answer then holds every change before it.
+  saves = saves.then(async () => {
+    let saved = null;
+    try {
+      saved = await change("PATCH", "/v1/cases/" + case_id, body);
+      el("status").textContent = "Case " + case_id + " saved";
+    } catch { /* the error banner explains it */ }
+    unsaved.splice(unsaved.indexOf(mine), 1);
+    const open = current.case_id === case_id;
+    if (saved && open) current = saved;
+    if (!saved && open && body.note) {
+      el("c-note").value = [body.note, el("c-note").value].filter(Boolean).join("\n");
+    }
+    if (open) drawCase();
+    if (saved) place(saved);
+    else cases.draw();
+  });
 }
+
+/** A resolution records the payment's label, so it shows only once the server has it. */
+async function resolve(resolution) {
+  if (!current) return;
+  const case_id = current.case_id;
+  resolving = case_id;
+  drawCase();
+  await saves;  // a note that failed to save is back in its box by now, and goes along
+  const body = {...(current.case_id === case_id && typed()), resolution};
+  try {
+    const closed = await change("PATCH", "/v1/cases/" + case_id, body);
+    el("status").textContent = "Case " + case_id + " " + closed.status;
+    const open = current.case_id === case_id;
+    if (open) current = closed;
+    transition(() => {
+      if (open) showCase(closed);
+      place(closed);
+    });
+  } catch { /* the error banner explains it */ } finally {
+    resolving = null;
+    drawCase();
+  }
+}
+
+// ---------------------------------------------------------------- events
+
+let typing = 0;
+/** Search once typing pauses, not on every key. */
+function searchSoon() {
+  clearTimeout(typing);
+  typing = setTimeout(() => { if (el("search").checkValidity()) results.load(); }, 300);
+}
+
+el("search").addEventListener("input", searchSoon);
+el("search").addEventListener("submit", e => { e.preventDefault(); clearTimeout(typing); results.load(); });
+el("hours").addEventListener("change", loadTrends);
+el("case-status").addEventListener("change", () => cases.load());
+el("case-form").addEventListener("submit", e => { e.preventDefault(); save(); });
+for (const node of document.querySelectorAll("[data-resolve]")) {
+  node.addEventListener("click", () => resolve(node.dataset.resolve));
+}
+el("error-close").addEventListener("click", () => { el("error").hidden = true; });
 el("api-key").value = sessionStorage.getItem("fraudlens-key") || "";
 el("api-key").addEventListener("change", () => refresh());
 
 function refresh() {
-  loadTrends().catch(() => {});
-  loadCases().catch(() => {});
+  loadTrends();
+  results.load();
+  cases.load();
 }
 refresh();
