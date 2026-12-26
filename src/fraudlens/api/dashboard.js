@@ -20,15 +20,27 @@ function headers() {
   return h;
 }
 
+function fail(message) {
+  el("error").textContent = message;
+  el("error").hidden = false;
+  throw new Error(message);
+}
+
 async function api(path, options = {}) {
   el("error").hidden = true;
-  const response = await fetch(path, {...options, headers: headers(), cache: "no-store"});
+  let response;
+  try {
+    response = await fetch(path, {
+      ...options, headers: headers(), cache: "no-store", signal: AbortSignal.timeout(20000)
+    });
+  } catch (error) {
+    fail(error.name === "TimeoutError"
+      ? "The API did not answer in 20 seconds. Try again."
+      : "The API cannot be reached. Check your connection and try again.");
+  }
   const data = await response.json().catch(() => null);
   if (!response.ok) {
-    const message = (data && (data.detail || data.title)) || "Request failed";
-    el("error").textContent = "HTTP " + response.status + ": " + message;
-    el("error").hidden = false;
-    throw new Error(message);
+    fail("HTTP " + response.status + ": " + ((data && (data.detail || data.title)) || "Request failed"));
   }
   return data;
 }

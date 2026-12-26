@@ -7,6 +7,7 @@ turns an unexpected exception into a problem response that still carries the req
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -111,27 +112,102 @@ def _route(scope: Scope) -> str:
 
 
 async def _internal_error(send: Send, request_id: str, path: str) -> None:
-    body = json.dumps(
+    await _send_problem(
+        send,
+        500,
         {
             "type": "about:blank",
             "title": "Internal Server Error",
-            "status": 500,
             "detail": "The request could not be completed. Quote the request id if you report it.",
             "instance": path,
             "request_id": request_id,
-        }
-    ).encode()
+        },
+    )
+
+
+async def _send_problem(
+    send: Send,
+    status: int,
+    problem: dict[str, Any],
+    headers: list[tuple[bytes, bytes]] | None = None,
+) -> None:
+    """An RFC 9457 problem as raw ASGI messages, for middleware that has no Response."""
+    body = json.dumps({**problem, "status": status}).encode()
     await send(
         {
             "type": "http.response.start",
-            "status": 500,
+            "status": status,
             "headers": [
                 (b"content-type", MEDIA_TYPE.encode()),
                 (b"content-length", str(len(body)).encode()),
+                *(headers or []),
             ],
         }
     )
     await send({"type": "http.response.body", "body": body})
+
+
+def _scoped_problem(scope: Scope, slug: str, title: str, detail: str) -> dict[str, Any]:
+    problem: dict[str, Any] = {
+        "type": f"/problems/{slug}",
+        "title": title,
+        "detail": detail,
+        "instance": scope.get("path", ""),
+    }
+    request_id = scope.get("state", {}).get("request_id")
+    return {**problem, "request_id": request_id} if request_id else problem
+
+
+class RequestTimeoutMiddleware:
+    """FL-84: answer 504 when a request has not started to answer after ``seconds``.
+
+    Routes run in threads, which cannot be stopped, so the work is left to finish and its
+    late answer is dropped: the client is free at once, and a payment that was scored late
+    is found again by a retry with the same Idempotency-Key. A timer per request, not a
+    task, so a request that answers in time pays almost nothing.
+    """
+
+    def __init__(self, app: ASGIApp, seconds: float) -> None:
+        self.app = app
+        self.seconds = seconds
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        started = False
+        late: asyncio.Task[None] | None = None
+
+        async def guarded(message: Message) -> None:
+            nonlocal started
+            if late is None:
+                started = True
+                await send(message)
+
+        def expire() -> None:
+            nonlocal late
+            if not started:
+                late = asyncio.ensure_future(self._timed_out(scope, send))
+
+        timer = asyncio.get_running_loop().call_later(self.seconds, expire)
+        try:
+            await self.app(scope, receive, guarded)
+        finally:
+            timer.cancel()
+            if late is not None:
+                await late
+
+    async def _timed_out(self, scope: Scope, send: Send) -> None:
+        detail = (
+            f"No answer after {self.seconds:g} seconds. The work may still finish: retry with "
+            "the same Idempotency-Key to get its answer."
+        )
+        await _send_problem(
+            send,
+            504,
+            _scoped_problem(scope, "request-timeout", "Gateway Timeout", detail),
+            [(b"retry-after", b"1")],
+        )
 
 
 class BodyLimitMiddleware:
@@ -139,11 +215,14 @@ class BodyLimitMiddleware:
 
     The declared Content-Length is checked first; a body without one (chunked) is read up
     to the limit and replayed to the app, so an oversized upload never reaches parsing.
+    FL-84: a body that has not arrived after ``timeout_s`` is refused with 408, so a client
+    that sends one byte at a time cannot hold the connection.
     """
 
-    def __init__(self, app: ASGIApp, max_bytes: int) -> None:
+    def __init__(self, app: ASGIApp, max_bytes: int, timeout_s: float = 10.0) -> None:
         self.app = app
         self.max_bytes = max_bytes
+        self.timeout_s = timeout_s
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http" or scope.get("method") in {"GET", "HEAD", "OPTIONS"}:
@@ -153,21 +232,17 @@ class BodyLimitMiddleware:
         if declared is not None and declared > self.max_bytes:
             await self._too_large(scope, send)
             return
-        chunks: list[bytes] = []
-        size = 0
-        more = True
-        while more:
-            message = await receive()
-            if message["type"] != "http.request":
-                break
-            chunk = message.get("body", b"")
-            size += len(chunk)
-            if size > self.max_bytes:
-                await self._too_large(scope, send)
-                return
-            chunks.append(chunk)
-            more = bool(message.get("more_body", False))
-        body = b"".join(chunks)
+        try:
+            async with asyncio.timeout(self.timeout_s):
+                body = await self._read(receive)
+        except TimeoutError:
+            detail = f"The body did not arrive within {self.timeout_s:g} seconds."
+            refusal = _scoped_problem(scope, "body-timeout", "Request Timeout", detail)
+            await _send_problem(send, 408, refusal, [(b"connection", b"close")])
+            return
+        if body is None:
+            await self._too_large(scope, send)
+            return
         sent = False
 
         async def replay() -> Message:
@@ -179,30 +254,27 @@ class BodyLimitMiddleware:
 
         await self.app(scope, replay, send)
 
+    async def _read(self, receive: Receive) -> bytes | None:
+        """The whole body, or None once it passes the limit."""
+        chunks: list[bytes] = []
+        size = 0
+        more = True
+        while more:
+            message = await receive()
+            if message["type"] != "http.request":
+                break
+            chunk = message.get("body", b"")
+            size += len(chunk)
+            if size > self.max_bytes:
+                return None
+            chunks.append(chunk)
+            more = bool(message.get("more_body", False))
+        return b"".join(chunks)
+
     async def _too_large(self, scope: Scope, send: Send) -> None:
-        state = scope.get("state", {})
-        payload = {
-            "type": "/problems/payload-too-large",
-            "title": "Payload Too Large",
-            "status": 413,
-            "detail": f"The body must be at most {self.max_bytes} bytes.",
-            "instance": scope.get("path", ""),
-        }
-        if state.get("request_id"):
-            payload["request_id"] = state["request_id"]
-        body = json.dumps(payload).encode()
-        await send(
-            {
-                "type": "http.response.start",
-                "status": 413,
-                "headers": [
-                    (b"content-type", MEDIA_TYPE.encode()),
-                    (b"content-length", str(len(body)).encode()),
-                    (b"connection", b"close"),
-                ],
-            }
-        )
-        await send({"type": "http.response.body", "body": body})
+        detail = f"The body must be at most {self.max_bytes} bytes."
+        refusal = _scoped_problem(scope, "payload-too-large", "Payload Too Large", detail)
+        await _send_problem(send, 413, refusal, [(b"connection", b"close")])
 
 
 def _content_length(scope: Scope) -> int | None:

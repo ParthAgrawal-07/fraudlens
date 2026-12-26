@@ -281,7 +281,7 @@ def build_app(settings: Settings | None = None) -> FastAPI:
     The scoring service (bundle, ONNX session, Redis client) is built once, when the app
     starts, not per request.
     """
-    from fraudlens.api.app import create_app  # noqa: PLC0415 - keeps FastAPI out of training
+    from fraudlens.api.app import Timeouts, create_app  # noqa: PLC0415 - no FastAPI in training
     from fraudlens.api.logs import configure_logging  # noqa: PLC0415
 
     resolved = settings or Settings()
@@ -297,6 +297,7 @@ def build_app(settings: Settings | None = None) -> FastAPI:
         cases=build_case_store(resolved, records),
         build=resolved.build_sha or None,
         idempotency=build_idempotency_store(resolved, build_breaker(resolved, "idempotency keys")),
+        timeouts=Timeouts(resolved.request_timeout_seconds, resolved.body_timeout_seconds),
     )
 
 
