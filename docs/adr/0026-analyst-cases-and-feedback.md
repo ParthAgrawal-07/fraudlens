@@ -40,3 +40,18 @@ Search sees only what the score log still holds (30 days, at most 50,000 entries
 default), and scans it in the API process, which is fine at demo scale and is the first
 thing to move to a real index at production volume. A score log turned off
 (`FRAUDLENS_SCORE_LOG_MAXLEN=0`) turns off search and trends.
+
+## Update (FL-88): pages, and less reading
+
+Search, cases and the audit trail return `next_cursor`; pass it back as `cursor` for the
+next, older page. The cursor names the last entry seen (a stream position, or a case's
+opening time and id), so scores that arrive between two pages neither repeat nor hide any.
+Search now reads 500 entries at a time and stops when the page is full, where it always
+read 5,000; opening a case read 50,000 to find one payment and now stops when it has it. A
+rare match can still leave a page short or empty: it then has a `next_cursor` to search
+further back.
+
+Risk trends do need every entry in their window, so their answer is kept in Redis for 15
+seconds (`FRAUDLENS_TRENDS_CACHE_SECONDS`), shared by all instances. Redis trouble there is
+a cache miss, never an error. Scores are not cached: every payment changes the state the
+next one reads.

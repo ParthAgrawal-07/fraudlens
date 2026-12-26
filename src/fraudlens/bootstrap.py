@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 from fraudlens.adapters.onnx_model import OnnxModel, tuned_options
 from fraudlens.adapters.otel_tracing import OtelTracer
 from fraudlens.adapters.redis_audit_log import RedisAuditLog
+from fraudlens.adapters.redis_cache import RedisCache
 from fraudlens.adapters.redis_cases import RedisCaseStore
 from fraudlens.adapters.redis_connection import connect
 from fraudlens.adapters.redis_features import RedisOnlineFeatureEngine
@@ -137,6 +138,19 @@ def build_idempotency_store(
         ),
         settings.redis_prefix,
         ttl_s=settings.idempotency_ttl_seconds,
+        breaker=breaker,
+    )
+
+
+def build_cache(settings: Settings, breaker: CircuitBreaker | None = None) -> RedisCache:
+    """FL-88: short-lived answers, next to the online features."""
+    return RedisCache(
+        connect(
+            settings.redis_url,
+            socket_timeout=settings.redis_timeout_seconds,
+            retries=settings.redis_retries,
+        ),
+        settings.redis_prefix,
         breaker=breaker,
     )
 
@@ -311,6 +325,8 @@ def build_app(settings: Settings | None = None) -> FastAPI:
         idempotency=build_idempotency_store(resolved, build_breaker(resolved, "idempotency keys")),
         timeouts=Timeouts(resolved.request_timeout_seconds, resolved.body_timeout_seconds),
         tracer=build_tracer(resolved),
+        cache=build_cache(resolved, build_breaker(resolved, "cache")),
+        trends_cache_s=resolved.trends_cache_seconds,
     )
 
 
