@@ -555,8 +555,10 @@ features, both on the free plan.
 - **Every passing push to `main` deploys.** When CI passes on `main`,
   [`deploy.yml`](.github/workflows/deploy.yml) builds the image from that commit with the
   newest release's model bundle, smoke-tests it (open, and with auth on), pushes
-  `ghcr.io/<owner>/fraudlens-api:main-<sha>` and `:latest`, calls the Render deploy hook,
-  waits until `/health` reports the commit, and fails if `/v1/audit` answers without a key.
+  `ghcr.io/<owner>/fraudlens-api:main-<sha>`, calls the Render deploy hook, waits until
+  `/health` reports the commit and `/ready` answers, and fails if `/v1/audit` answers
+  without a key. A build that does not come up is rolled back to `:latest`, the last image
+  that passed; only a deploy that passes moves that tag.
 - **A GitHub release ships a new model** (and the code at its tag) the same way. Tag the
   tip of `main`: a release with older code rolls the demo back to that code until the
   next merge.
