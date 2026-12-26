@@ -22,6 +22,7 @@ import uvicorn
 
 from fraudlens.adapters.redis_audit_log import RedisAuditLog
 from fraudlens.adapters.redis_cases import RedisCaseStore
+from fraudlens.adapters.redis_idempotency import RedisIdempotencyStore
 from fraudlens.adapters.redis_score_log import RedisScoreLog
 from fraudlens.api.app import create_app
 from fraudlens.core.access import AccessPolicy, KeyRing, generate_key, hash_key
@@ -90,6 +91,7 @@ def open_url(make_service: ServiceFactory) -> Iterator[str]:
         _factory(make_service),
         audit=RedisAuditLog(redis, "audit"),
         cases=RedisCaseStore(redis, "t"),
+        idempotency=RedisIdempotencyStore(redis, "t"),
     )
     yield from _serve(app)
 
@@ -146,6 +148,28 @@ def test_demo_reports_a_failed_request(browser: Any, open_url: str) -> None:
     page.click("#submit")
     sync_api.expect(page.locator("#status")).to_have_text("HTTP 503")
     sync_api.expect(page.locator("#recent tr")).to_have_count(0)
+    page.close()
+
+
+def test_demo_retries_a_lost_answer_without_scoring_twice(browser: Any, open_url: str) -> None:
+    """FL-83: the server scored the payment but the answer never arrived."""
+    page = browser.new_page()
+    sent: list[int] = []
+
+    def lose_the_first(route: Any) -> None:
+        answer = route.fetch()
+        sent.append(answer.status)
+        if len(sent) == 1:
+            route.abort()
+        else:
+            assert answer.headers.get("idempotency-replayed") == "true"
+            route.fulfill(response=answer)
+
+    page.route("**/v1/score", lose_the_first)
+    page.goto(open_url + "/")
+    page.click("#submit")
+    sync_api.expect(page.locator("#risk")).to_have_text(re.compile(r"%$"))
+    assert sent == [200, 200]
     page.close()
 
 

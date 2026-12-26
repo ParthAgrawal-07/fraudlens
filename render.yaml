@@ -36,6 +36,9 @@ services:
       # The free Key Value has little memory; keep the drift score log short.
       - key: FRAUDLENS_SCORE_LOG_MAXLEN
         value: "2000"
+      # Keep answers for Idempotency-Key retries one hour, for the same reason (FL-83).
+      - key: FRAUDLENS_IDEMPOTENCY_TTL_SECONDS
+        value: "3600"
       - key: FRAUDLENS_REDIS_TIMEOUT_SECONDS
         value: "1.0"
       # FL-82: Render's edge (Cloudflare) overwrites CF-Connecting-IP with the caller's

@@ -16,6 +16,7 @@ from fraudlens.adapters.redis_audit_log import RedisAuditLog
 from fraudlens.adapters.redis_cases import RedisCaseStore
 from fraudlens.adapters.redis_connection import connect
 from fraudlens.adapters.redis_features import RedisOnlineFeatureEngine
+from fraudlens.adapters.redis_idempotency import RedisIdempotencyStore
 from fraudlens.adapters.redis_score_log import RedisScoreLog
 from fraudlens.adapters.system_clock import SystemClock
 from fraudlens.config import Settings
@@ -117,6 +118,24 @@ def build_audit_log(settings: Settings, breaker: CircuitBreaker | None = None) -
         key=settings.audit_log_key,
         retention_days=settings.audit_retention_days,
         maxlen=settings.audit_maxlen,
+        breaker=breaker,
+    )
+
+
+def build_idempotency_store(
+    settings: Settings, breaker: CircuitBreaker | None = None
+) -> RedisIdempotencyStore | None:
+    """FL-83: the answers kept for ``Idempotency-Key`` retries, or None when off."""
+    if settings.idempotency_ttl_seconds == 0:
+        return None
+    return RedisIdempotencyStore(
+        connect(
+            settings.redis_url,
+            socket_timeout=settings.redis_timeout_seconds,
+            retries=settings.redis_retries,
+        ),
+        settings.redis_prefix,
+        ttl_s=settings.idempotency_ttl_seconds,
         breaker=breaker,
     )
 
@@ -277,6 +296,7 @@ def build_app(settings: Settings | None = None) -> FastAPI:
         audit=build_audit_log(resolved, records),
         cases=build_case_store(resolved, records),
         build=resolved.build_sha or None,
+        idempotency=build_idempotency_store(resolved, build_breaker(resolved, "idempotency keys")),
     )
 
 
