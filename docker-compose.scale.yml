@@ -1,0 +1,27 @@
+# Several API instances behind a load balancer (FL-90, ADR-0032):
+#   make bundle && make scale                # 3 instances, or make scale REPLICAS=5
+#   curl -si localhost:8000/health           # X-Served-By names the instance
+# Everything the instances must agree on is in Redis, so any of them can answer any request.
+services:
+  api:
+    ports: !reset []  # only the load balancer is reachable from outside
+    deploy:
+      replicas: ${REPLICAS:-3}
+    environment:
+      # The balancer adds the caller's address, so limits count callers and not the balancer.
+      FRAUDLENS_TRUST_PROXY_HEADERS: "true"
+      FRAUDLENS_RATE_LIMIT_PER_MINUTE: ${FRAUDLENS_RATE_LIMIT_PER_MINUTE:-600}
+
+  lb:
+    image: haproxy:3.2-alpine
+    volumes:
+      - ./scripts/scale/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+    ports:
+      - "${LB_PORT:-8000}:8000"
+    depends_on:
+      api:
+        condition: service_healthy
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
