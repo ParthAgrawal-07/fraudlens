@@ -458,7 +458,8 @@ Resolving as fraud or legitimate records the payment's label, so the verdict fee
 online fraud rates like a chargeback. With authentication on, the page asks for a key with
 the `analyst` or `admin` role and keeps it in that browser tab only. The same actions are
 API routes: `GET /v1/transactions`, `GET /v1/trends`, `POST /v1/cases`, `GET /v1/cases`,
-`GET /v1/cases/{id}` and `PATCH /v1/cases/{id}`.
+`GET /v1/cases/{id}` and `PATCH /v1/cases/{id}`. Lists return `next_cursor`; send it back
+as `cursor` for the next page.
 
 ### Redis failover, audit trail and retention
 

@@ -18,7 +18,13 @@ from redis import Redis
 
 from fraudlens.adapters.redis_connection import reachable
 from fraudlens.core.breaker import CircuitBreaker
-from fraudlens.core.cases import Case, CaseExistsError, CaseStatus, UnknownCaseError
+from fraudlens.core.cases import (
+    Case,
+    CaseExistsError,
+    CasePage,
+    CaseStatus,
+    UnknownCaseError,
+)
 
 DAY_S = 86_400
 
@@ -89,26 +95,49 @@ class RedisCaseStore:
             pipe.expire(self._case(case.case_id), self.retention_s)
         pipe.execute()
 
-    @reachable
     def list(self, status: CaseStatus | None = None, limit: int = 50) -> Sequence[Case]:
-        cases: list[Case] = []
+        """The first page's cases."""
+        return self.page(status, limit).cases
+
+    @reachable
+    def page(
+        self, status: CaseStatus | None = None, limit: int = 50, cursor: str | None = None
+    ) -> CasePage:
+        """FL-88: the cursor is the last case's opening time and id, so a case opened between
+        two pages moves nothing."""
+        newest, seen = _parse_cursor(cursor)
+        found: list[tuple[str, Case]] = []
         start = 0
-        page = max(limit, 50)
-        while len(cases) < limit:
-            ids = cast("list[str]", self.client.zrevrange(self._index, start, start + page - 1))
-            if not ids:
-                break
-            start += page
-            raws = cast("list[str | None]", self.client.mget([self._case(i) for i in ids]))
-            stale = [i for i, raw in zip(ids, raws, strict=True) if raw is None]
-            if stale:  # expired closed cases leave their index entry behind
-                self.client.zrem(self._index, *stale)
-            for raw in raws:
+        size = max(limit + 1, 50)
+        while True:
+            rows = cast(
+                "list[tuple[str, float]]",
+                self.client.zrevrangebyscore(
+                    self._index, newest, "-inf", start=start, num=size, withscores=True
+                ),
+            )
+            start += len(rows)
+            # Cases opened at the same instant are in reverse id order.
+            ids = [(i, s) for i, s in rows if seen is None or (s, i) < seen]
+            raws = self.client.mget([self._case(i) for i, _ in ids]) if ids else []
+            stale = [i for (i, _), raw in zip(ids, raws, strict=True) if raw is None]
+            for (case_id, opened), raw in zip(ids, raws, strict=True):
                 if raw is None:
                     continue
                 case = Case.from_dict(json.loads(raw))
                 if status is None or case.status is status:
-                    cases.append(case)
-                    if len(cases) >= limit:
-                        break
-        return cases
+                    found.append((f"{opened!r}:{case_id}", case))
+            if stale:  # expired closed cases leave their index entry behind
+                self.client.zrem(self._index, *stale)
+                start -= len(stale)
+            if len(found) > limit:
+                return CasePage([case for _, case in found[:limit]], found[limit - 1][0])
+            if len(rows) < size:
+                return CasePage([case for _, case in found], None)
+
+
+def _parse_cursor(cursor: str | None) -> tuple[str | float, tuple[float, str] | None]:
+    if cursor is None:
+        return "+inf", None
+    opened, _, case_id = cursor.partition(":")
+    return float(opened), (float(opened), case_id)

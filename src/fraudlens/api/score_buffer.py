@@ -28,6 +28,9 @@ class ScoreBuffer:
     def recent(self, count: int) -> Sequence[Mapping[str, Any]]:
         return self.sink.recent(count)
 
+    def before(self, count: int, cursor: str | None) -> Sequence[tuple[str, Mapping[str, Any]]]:
+        return self.sink.before(count, cursor)
+
     def _consume(self) -> None:
         while not self.stopping.is_set() or not self.queue.empty():
             try:

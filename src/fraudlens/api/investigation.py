@@ -8,9 +8,9 @@ a case as fraud or legitimate records the transaction's label, so it also needs 
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from pydantic import BaseModel, Field, StrictInt
@@ -24,12 +24,14 @@ from fraudlens.core.cases import (
     CaseStore,
     Filters,
     Resolution,
+    matches,
     open_case,
-    search,
     trends,
     update_case,
 )
 from fraudlens.core.features import UnknownTransactionError
+from fraudlens.core.paging import read_page
+from fraudlens.core.ports import Cache, ScoreLog
 from fraudlens.core.scoring import ScoringService
 
 #: The most score-log entries one request reads (newest first).
@@ -48,13 +50,23 @@ class CaseUpdateIn(BaseModel):
     note: str | None = Field(default=None, max_length=MAX_NOTE)
 
 
+NEXT_CURSOR = "Pass it as cursor to get the next, older page; null on the last one."
+#: A stream position of the score log or the audit trail.
+StreamCursor = Annotated[
+    str | None,
+    Query(pattern=r"^\d{1,20}-\d{1,20}$", description="next_cursor of the previous page."),
+]
+
+
 class CasesOut(BaseModel):
     cases: list[dict[str, Any]]
+    next_cursor: str | None = Field(default=None, description=NEXT_CURSOR)
 
 
 class TransactionsOut(BaseModel):
-    scanned: int
+    scanned: int = Field(description="Score-log entries looked at for this page.")
     entries: list[dict[str, Any]]
+    next_cursor: str | None = Field(default=None, description=NEXT_CURSOR)
 
 
 class TrendsOut(BaseModel):
@@ -70,11 +82,29 @@ def _service(request: Request) -> ScoringService:
     return service
 
 
-def _recent(service: ScoringService, scan: int) -> list[dict[str, Any]]:
-    log = service.score_log
-    if log is None:
+def _score_log(service: ScoringService) -> ScoreLog:
+    if service.score_log is None:
         raise HTTPException(503, "the score log is off (FRAUDLENS_SCORE_LOG_MAXLEN=0)")
-    return [dict(e) for e in log.recent(scan)]
+    return service.score_log
+
+
+@dataclass(frozen=True, slots=True)
+class TrendsCache:
+    """FL-88: trends read up to 50,000 entries, so the same view is worked out at most once
+    per ``ttl_s`` seconds, whichever instance answers."""
+
+    store: Cache | None = None
+    ttl_s: int = 0
+
+    def get(self, key: str, compute: Callable[[], TrendsOut]) -> TrendsOut:
+        if self.store is None or self.ttl_s < 1:
+            return compute()
+        stored = self.store.get(key)
+        if stored is not None:
+            return TrendsOut.model_validate_json(stored)
+        fresh = compute()
+        self.store.set(key, fresh.model_dump_json(), self.ttl_s)
+        return fresh
 
 
 def add_investigation_routes(
@@ -83,6 +113,8 @@ def add_investigation_routes(
     cases: CaseStore | None,
     audit_record: Callable[[dict[str, Any]], None],
     once: Idempotent,
+    *,
+    trends_cache: TrendsCache = TrendsCache(),
 ) -> None:
     investigate = guard.require(Permission.INVESTIGATE)
 
@@ -102,16 +134,26 @@ def add_investigation_routes(
         min_probability: float = Query(default=0.0, ge=0, le=1),
         since: datetime | None = None,
         limit: int = Query(default=50, ge=1, le=200),
+        cursor: StreamCursor = None,
         scan: int = Query(default=5000, ge=1, le=MAX_SCAN),
         _: Principal = Depends(investigate),  # noqa: B008
     ) -> TransactionsOut:
-        """Scored transactions matching every filter, newest first (FL-75)."""
-        entries = _recent(_service(request), scan)
-        found = search(
-            entries,
-            Filters(transaction_id, user_key, device_key, decision, min_probability, since, limit),
+        """Scored transactions matching every filter, newest first (FL-75). A page looks at
+        no more than ``scan`` entries: it can be short, or empty, and still have a
+        ``next_cursor`` to search further back with (FL-88)."""
+        filters = Filters(transaction_id, user_key, device_key, decision, min_probability, since)
+        page = read_page(
+            _score_log(_service(request)).before,
+            lambda entry: matches(entry, filters),
+            limit=limit,
+            scan=scan,
+            cursor=cursor,
         )
-        return TransactionsOut(scanned=len(entries), entries=[dict(e) for e in found])
+        return TransactionsOut(
+            scanned=page.scanned,
+            entries=[dict(e) for e in page.entries],
+            next_cursor=page.next_cursor,
+        )
 
     @app.get("/v1/trends", response_model=TrendsOut, tags=["investigation"])
     def risk_trends(
@@ -124,15 +166,20 @@ def add_investigation_routes(
     ) -> TrendsOut:
         """Decisions and mean fraud probability per time bucket (FL-75)."""
         service = _service(request)
-        buckets = trends(
-            _recent(service, scan),
-            now=service.clock.now(),
-            hours=hours,
-            bucket_minutes=bucket_minutes,
-        )
-        return TrendsOut(
-            hours=hours, bucket_minutes=bucket_minutes, buckets=[b.__dict__ for b in buckets]
-        )
+        score_log = _score_log(service)
+
+        def compute() -> TrendsOut:
+            buckets = trends(
+                score_log.recent(scan),
+                now=service.clock.now(),
+                hours=hours,
+                bucket_minutes=bucket_minutes,
+            )
+            return TrendsOut(
+                hours=hours, bucket_minutes=bucket_minutes, buckets=[b.__dict__ for b in buckets]
+            )
+
+        return trends_cache.get(f"trends:{hours}:{bucket_minutes}:{scan}", compute)
 
     @app.post("/v1/cases", status_code=201, tags=["investigation"])
     def create_case(
@@ -145,9 +192,16 @@ def add_investigation_routes(
 
         def work() -> dict[str, Any]:
             service = _service(request)
-            found = search(
-                _recent(service, MAX_SCAN) if service.score_log is not None else [],
-                Filters(transaction_id=body.transaction_id, limit=1),
+            wanted = Filters(transaction_id=body.transaction_id)
+            found = (
+                read_page(
+                    service.score_log.before,
+                    lambda entry: matches(entry, wanted),
+                    limit=1,
+                    scan=MAX_SCAN,
+                ).entries
+                if service.score_log is not None
+                else []
             )
             case = open_case(
                 body.transaction_id,
@@ -174,10 +228,15 @@ def add_investigation_routes(
     def list_cases(
         status: Literal["open", "investigating", "closed"] | None = None,
         limit: int = Query(default=50, ge=1, le=200),
+        cursor: str | None = Query(
+            default=None,
+            pattern=r"^\d{1,12}(\.\d{1,9})?:[0-9a-f]{1,32}$",
+            description="next_cursor of the previous page.",
+        ),
         _: Principal = Depends(investigate),  # noqa: B008
     ) -> CasesOut:
-        chosen = CaseStatus(status) if status else None
-        return CasesOut(cases=[c.to_dict() for c in store().list(chosen, limit)])
+        page = store().page(CaseStatus(status) if status else None, limit, cursor)
+        return CasesOut(cases=[c.to_dict() for c in page.cases], next_cursor=page.next_cursor)
 
     @app.get("/v1/cases/{case_id}", tags=["investigation"])
     def get_case(

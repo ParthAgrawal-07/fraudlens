@@ -17,6 +17,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
+from itertools import islice
 from typing import Any, Protocol
 
 from fraudlens.core.splits import EVENT_TIME
@@ -95,6 +96,12 @@ class Case:
         )
 
 
+@dataclass(frozen=True)
+class CasePage:
+    cases: Sequence[Case]  # newest first
+    next_cursor: str | None  # None: no older case is left
+
+
 class CaseStore(Protocol):
     def create(self, case: Case) -> Case:
         """Store a new case; :class:`CaseExistsError` if the transaction has an open one."""
@@ -108,8 +115,10 @@ class CaseStore(Protocol):
         """Replace a stored case (the store releases the transaction when it closes)."""
         ...
 
-    def list(self, status: CaseStatus | None = None, limit: int = 50) -> Sequence[Case]:
-        """Newest first."""
+    def page(
+        self, status: CaseStatus | None = None, limit: int = 50, cursor: str | None = None
+    ) -> CasePage:
+        """The ``limit`` newest cases older than ``cursor`` (None: from the newest)."""
         ...
 
 
@@ -191,30 +200,26 @@ class Filters:
     limit: int = 50
 
 
-def search(entries: Iterable[Mapping[str, Any]], filters: Filters) -> list[Mapping[str, Any]]:
+def matches(entry: Mapping[str, Any], filters: Filters) -> bool:
+    """Whether a score-log entry passes every filter (``limit`` aside)."""
+    probability = _float(entry.get("fraud_probability"))
+    exact = (
+        (filters.transaction_id, entry.get("transaction_id")),
+        (filters.user_key or None, entry.get("user_key")),
+        (filters.device_key or None, entry.get("device_key")),
+        (filters.decision or None, entry.get("decision")),
+    )
+    return (
+        all(wanted is None or wanted == found for wanted, found in exact)
+        and probability is not None
+        and probability >= filters.min_probability
+        and (filters.since is None or _time(entry) >= filters.since)
+    )
+
+
+def search(entries: Sequence[Mapping[str, Any]], filters: Filters) -> list[Mapping[str, Any]]:
     """Matching score-log entries, newest first."""
-    found: list[Mapping[str, Any]] = []
-    for entry in reversed(list(entries)):
-        if (
-            filters.transaction_id is not None
-            and entry.get("transaction_id") != filters.transaction_id
-        ):
-            continue
-        if filters.user_key and entry.get("user_key") != filters.user_key:
-            continue
-        if filters.device_key and entry.get("device_key") != filters.device_key:
-            continue
-        if filters.decision and entry.get("decision") != filters.decision:
-            continue
-        probability = _float(entry.get("fraud_probability"))
-        if probability is None or probability < filters.min_probability:
-            continue
-        if filters.since is not None and _time(entry) < filters.since:
-            continue
-        found.append(entry)
-        if len(found) >= filters.limit:
-            break
-    return found
+    return list(islice((e for e in reversed(entries) if matches(e, filters)), filters.limit))
 
 
 @dataclass(frozen=True)
