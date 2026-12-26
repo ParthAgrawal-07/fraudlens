@@ -62,6 +62,7 @@ from fraudlens.core.idempotency import (
 )
 from fraudlens.core.paging import read_page
 from fraudlens.core.ports import AuditLog, Cache, Tracer
+from fraudlens.core.ratelimit import Limiters
 from fraudlens.core.scoring import (
     DuplicateTransactionError,
     InvalidPredictionError,
@@ -135,15 +136,17 @@ def create_app(
     tracer: Tracer | None = None,
     cache: Cache | None = None,
     trends_cache_s: int = 0,
+    limiters: Limiters | None = None,
 ) -> FastAPI:
     """The API. ``access`` (FL-72) sets authentication, roles and rate limits; None, as in
     most tests, is open access with no limit. ``audit`` (FL-73) records labels and refused
     requests. ``build`` (FL-79) is the git commit /health reports. ``idempotency`` (FL-83)
     keeps the answers of requests sent with an ``Idempotency-Key``. ``tracer`` (FL-86)
-    sends a span per request. ``cache`` (FL-88) keeps risk trends for ``trends_cache_s``."""
+    sends a span per request. ``cache`` (FL-88) keeps risk trends for ``trends_cache_s``.
+    ``limiters`` (FL-90) count requests for every instance; None counts in this one."""
     metrics = ApiMetrics()
     once = Idempotent(idempotency, metrics)
-    guard = Guard(access or AccessPolicy(rate_per_minute=0))
+    guard = Guard(access or AccessPolicy(rate_per_minute=0), limiters)
 
     def audit_record(entry: dict[str, Any]) -> None:
         if audit is None:

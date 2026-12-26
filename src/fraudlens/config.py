@@ -77,6 +77,8 @@ class Settings(BaseSettings):
     rate_limit_per_minute: float = Field(default=600.0, ge=0)  # per key or address; 0 = off
     rate_limit_burst: int = Field(default=60, ge=1)
     auth_failures_per_minute: float = Field(default=20.0, gt=0)
+    # FL-90: count in Redis, for all API instances together, or in each one's own memory.
+    rate_limit_store: Literal["redis", "memory"] = "redis"
     # Read the client address from client_ip_header: only behind a proxy that sets it.
     # X-Forwarded-For is a list that proxies append to, so the entry the outermost of
     # trusted_proxy_hops proxies added is used; what a client puts in front is ignored

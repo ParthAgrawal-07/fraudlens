@@ -19,10 +19,11 @@ from fraudlens.adapters.redis_cases import RedisCaseStore
 from fraudlens.adapters.redis_connection import connect
 from fraudlens.adapters.redis_features import RedisOnlineFeatureEngine
 from fraudlens.adapters.redis_idempotency import RedisIdempotencyStore
+from fraudlens.adapters.redis_ratelimit import RedisTokenBucketLimiter
 from fraudlens.adapters.redis_score_log import RedisScoreLog
 from fraudlens.adapters.system_clock import SystemClock
 from fraudlens.config import Settings
-from fraudlens.core.access import AccessPolicy, KeyRing
+from fraudlens.core.access import FAILURE_BURST, AccessPolicy, KeyRing
 from fraudlens.core.batching import MicroBatcher
 from fraudlens.core.breaker import CircuitBreaker
 from fraudlens.core.demo import demo_transactions
@@ -30,6 +31,12 @@ from fraudlens.core.features import FeatureConfig, FeatureStoreUnavailableError
 from fraudlens.core.optimized import OptimizedModels
 from fraudlens.core.policy import StudentPolicy
 from fraudlens.core.ports import Clock, RawDataDownloader, TensorModel
+from fraudlens.core.ratelimit import (
+    FallbackLimiter,
+    Limiters,
+    RateLimiter,
+    TokenBucketLimiter,
+)
 from fraudlens.core.scoring import ScoringService
 from fraudlens.core.serving import ServingBundle
 from fraudlens.core.versioning import file_sha256
@@ -152,6 +159,29 @@ def build_cache(settings: Settings, breaker: CircuitBreaker | None = None) -> Re
         ),
         settings.redis_prefix,
         breaker=breaker,
+    )
+
+
+def build_limiters(settings: Settings, breaker: CircuitBreaker | None = None) -> Limiters | None:
+    """FL-90: rate limits counted in Redis for all instances together, each with its own
+    buckets to fall back on; None (``FRAUDLENS_RATE_LIMIT_STORE=memory``) counts per process."""
+    if settings.rate_limit_store == "memory":
+        return None
+    # No retries: a limit is not worth waiting for, and the fallback is ready.
+    client = connect(settings.redis_url, socket_timeout=settings.redis_timeout_seconds, retries=0)
+
+    def shared(scope: str, rate: float, burst: int) -> RateLimiter:
+        return FallbackLimiter(
+            RedisTokenBucketLimiter(
+                client, rate, burst, scope=scope, prefix=settings.redis_prefix, breaker=breaker
+            ),
+            TokenBucketLimiter(rate, burst),
+        )
+
+    rate = settings.rate_limit_per_minute
+    return Limiters(
+        requests=shared("requests", rate, settings.rate_limit_burst) if rate > 0 else None,
+        failures=shared("failures", settings.auth_failures_per_minute, FAILURE_BURST),
     )
 
 
@@ -327,6 +357,7 @@ def build_app(settings: Settings | None = None) -> FastAPI:
         tracer=build_tracer(resolved),
         cache=build_cache(resolved, build_breaker(resolved, "cache")),
         trends_cache_s=resolved.trends_cache_seconds,
+        limiters=build_limiters(resolved, build_breaker(resolved, "rate limits")),
     )
 
 
