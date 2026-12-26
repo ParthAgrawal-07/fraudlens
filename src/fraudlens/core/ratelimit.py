@@ -1,18 +1,25 @@
 """A token-bucket rate limiter keyed by principal (FL-72, ADR-0023).
 
-In process and bounded: one bucket per key id or client address, the least recently
-used buckets dropped beyond ``max_buckets``. One Render instance runs one process, so
-this limits the service as a whole there; with several replicas each enforces its own
-share (see ADR-0023 for the Redis alternative).
+``TokenBucketLimiter`` is in process and bounded: one bucket per key id or client address,
+the least recently used buckets dropped beyond ``max_buckets``. With several API instances
+each has its own buckets, so the API runs on buckets in Redis
+(:class:`fraudlens.adapters.redis_ratelimit.RedisTokenBucketLimiter`) and this one is what
+``FallbackLimiter`` uses while Redis cannot be reached (FL-90).
 """
 
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Protocol
+
+from fraudlens.core.features.online import FeatureStoreUnavailableError
+
+log = logging.getLogger("fraudlens.ratelimit")
 
 
 @dataclass(frozen=True, slots=True)
@@ -21,6 +28,22 @@ class Decision:
     limit: int
     remaining: int
     retry_after_s: float  # 0 when allowed
+
+
+class RateLimiter(Protocol):
+    def hit(self, key: str, cost: float = 1.0) -> Decision:
+        """Spend ``cost`` tokens of ``key``'s bucket if it has them."""
+        ...
+
+    def blocked(self, key: str, cost: float = 1.0) -> bool:
+        """True when ``key`` could not spend ``cost`` now; spends nothing."""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class Limiters:
+    requests: RateLimiter | None  # per key or client address; None: no limit
+    failures: RateLimiter  # wrong API keys, per client address
 
 
 class TokenBucketLimiter:
@@ -67,3 +90,31 @@ class TokenBucketLimiter:
 
     def __len__(self) -> int:
         return len(self._buckets)
+
+
+class FallbackLimiter:
+    """The shared limiter, or this instance's own buckets while the shared one cannot be
+    reached. Losing Redis loosens the limit to one per instance; it never lifts it, and it
+    never refuses a request by itself."""
+
+    def __init__(self, shared: RateLimiter, local: RateLimiter) -> None:
+        self.shared = shared
+        self.local = local
+        self._down = False
+
+    def hit(self, key: str, cost: float = 1.0) -> Decision:
+        return self._ask(lambda limiter: limiter.hit(key, cost))
+
+    def blocked(self, key: str, cost: float = 1.0) -> bool:
+        return self._ask(lambda limiter: limiter.blocked(key, cost))
+
+    def _ask[T](self, question: Callable[[RateLimiter], T]) -> T:
+        try:
+            answer = question(self.shared)
+        except FeatureStoreUnavailableError:
+            if not self._down:  # once per outage, not per request
+                log.warning("shared rate limits cannot be reached; limiting per instance")
+            self._down = True
+            return question(self.local)
+        self._down = False
+        return answer

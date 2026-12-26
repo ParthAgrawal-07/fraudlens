@@ -14,8 +14,14 @@ from collections.abc import Callable
 from fastapi import Depends, Request
 from fastapi.security import APIKeyHeader, HTTPAuthorizationCredentials, HTTPBearer
 
-from fraudlens.core.access import ANONYMOUS, AccessPolicy, Permission, Principal
-from fraudlens.core.ratelimit import TokenBucketLimiter
+from fraudlens.core.access import (
+    ANONYMOUS,
+    FAILURE_BURST,
+    AccessPolicy,
+    Permission,
+    Principal,
+)
+from fraudlens.core.ratelimit import Limiters, TokenBucketLimiter
 
 log = logging.getLogger("fraudlens.api.security")
 
@@ -52,18 +58,27 @@ class AccessDeniedError(Exception):
         self.client = client
 
 
-class Guard:
-    """The access checks one app applies, with its own limiter state."""
-
-    def __init__(self, policy: AccessPolicy) -> None:
-        self.policy = policy
-        self.limiter = (
+def local_limiters(policy: AccessPolicy) -> Limiters:
+    """The policy's limits counted in this process only."""
+    return Limiters(
+        requests=(
             TokenBucketLimiter(policy.rate_per_minute, policy.burst)
             if policy.rate_per_minute > 0
             else None
-        )
-        # Failed keys: a small burst, then auth_failures_per_minute per client address.
-        self.failures = TokenBucketLimiter(policy.auth_failures_per_minute, burst=10)
+        ),
+        failures=TokenBucketLimiter(policy.auth_failures_per_minute, FAILURE_BURST),
+    )
+
+
+class Guard:
+    """The access checks one app applies. ``limiters`` (FL-90) counts for all instances;
+    None counts in this process."""
+
+    def __init__(self, policy: AccessPolicy, limiters: Limiters | None = None) -> None:
+        self.policy = policy
+        chosen = limiters or local_limiters(policy)
+        self.limiter = chosen.requests
+        self.failures = chosen.failures
 
     def client(self, request: Request) -> str:
         if self.policy.trust_proxy_headers:

@@ -59,3 +59,12 @@ A list that is too short or a value that is not an IP address falls back to the 
 address. Render's edge is Cloudflare, which overwrites `CF-Connecting-IP`, and the number
 of proxies behind it is not documented, so `render.yaml` names that header instead of
 counting hops.
+
+## Update (FL-90): one limit for all instances
+
+The buckets now live in Redis (`FRAUDLENS_RATE_LIMIT_STORE=redis`, the default), so a limit
+holds for the service however many instances run, and a guesser locked out by one is locked
+out by all. One Lua script reads, refills and spends a bucket by Redis's clock. It costs
+one Redis round trip per request, next to the one that reads the features. While Redis
+cannot be reached each instance falls back to its own buckets: the limit gets looser, it is
+never lifted, and it never refuses a request by itself. `memory` keeps the old behaviour.

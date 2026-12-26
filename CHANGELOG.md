@@ -52,6 +52,10 @@ follow [Semantic Versioning](https://semver.org/). Each story is a GitHub issue 
   hold the space of what is loading, every empty list says what to do next, notes and
   assignees show before the server answers and are taken back if it refuses, and pages and
   case details cross-fade unless the system asks for less motion (FL-89).
+- Rate limits and the lockout for wrong keys are counted in Redis for all API instances,
+  with each instance's own buckets as the fallback (`FRAUDLENS_RATE_LIMIT_STORE`).
+  `make scale` runs several instances behind HAProxy, and `make scale-check` proves in CI
+  that three behave as one (FL-90, ADR-0032).
 
 ### Delivery
 - Continuous deployment: when CI passes on a push to `main`, `deploy.yml` builds the API
