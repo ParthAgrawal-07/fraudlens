@@ -288,7 +288,6 @@ def test_dashboard_holds_the_space_of_what_is_loading(browser: Any, open_url: st
     page.goto(open_url + "/dashboard")
     sync_api.expect(page.locator("#results .bar").first).to_be_visible()
     sync_api.expect(page.locator("#cases .bar").first).to_be_visible()
-    page.unroute("**/v1/**")
     for route in waiting:
         route.continue_()
     sync_api.expect(page.locator("#results tr")).to_have_count(12)
