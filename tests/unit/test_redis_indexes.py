@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import random
 import threading
 import time
 from collections.abc import Mapping
@@ -41,9 +40,9 @@ def _ids(rows: Rows | None) -> list[int]:
 
 def test_the_index_agrees_with_reading_the_whole_log(client: fakeredis.FakeRedis) -> None:
     log = RedisScoreLog(client, "s", maxlen=60)
-    rng = random.Random(7)
+    users, devices = ["ann", "bob", "an", None, "ann"], ["d1", None, None]
     for i in range(200):
-        log.record(_entry(i, rng.choice(["ann", "bob", "an", None]), rng.choice(["d1", None])))
+        log.record(_entry(i, users[i % 5], devices[i % 3]))
     everything = log.before(1000, None)
     assert len(everything) == 60
     for field, value in (("user_key", "ann"), ("user_key", "an"), ("device_key", "d1")):

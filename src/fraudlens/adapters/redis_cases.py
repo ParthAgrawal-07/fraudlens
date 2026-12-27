@@ -2,10 +2,11 @@
 
 ``<prefix>:case:<id>`` holds the case; ``<prefix>:cases`` is a sorted set of ids scored
 by opening time (newest first on read), and ``<prefix>:cases:<status>`` the same for one
-status (FL-91), so listing the open cases does not read every closed one; ``<prefix>:case-txn:<transaction>`` points at the
-transaction's case while it is not closed, so a transaction has at most one open case
-(``SET NX``, in one script with the case itself, so a failure in between cannot leave a
-transaction pointing at a case that was never stored). Closed cases expire after ``retention_days``.
+status (FL-91), so listing the open cases does not read every closed one.
+``<prefix>:case-txn:<transaction>`` points at the transaction's case while it is not closed,
+so a transaction has at most one open case (``SET NX``, in one script with the case itself,
+so a failure in between cannot leave a transaction pointing at a case that was never
+stored). Closed cases expire after ``retention_days``.
 """
 
 from __future__ import annotations
