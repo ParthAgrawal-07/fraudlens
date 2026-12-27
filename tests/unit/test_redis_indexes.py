@@ -172,5 +172,5 @@ def test_the_app_opens_one_pool_and_one_for_the_limits(monkeypatch: pytest.Monke
     monkeypatch.setattr(bootstrap, "connect", counting)
     settings = Settings(redis_max_connections=20, redis_url="redis://localhost:1/0")
     build_app(settings)
-    assert made == [20, 5]
+    assert made == [20, 10]
     assert build_redis(settings).connection_pool.max_connections == 20

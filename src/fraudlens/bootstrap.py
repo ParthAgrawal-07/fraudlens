@@ -174,7 +174,7 @@ def build_limiters(settings: Settings, breaker: CircuitBreaker | None = None) ->
         settings.redis_url,
         socket_timeout=settings.redis_timeout_seconds,
         retries=0,
-        max_connections=max(1, settings.redis_max_connections // 4),
+        max_connections=max(1, settings.redis_max_connections // 2),
     )
 
     def shared(scope: str, rate: float, burst: int) -> RateLimiter:

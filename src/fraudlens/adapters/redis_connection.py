@@ -35,7 +35,7 @@ from fraudlens.core.features.online import FeatureStoreUnavailableError
 
 SENTINEL_SCHEMES = {"redis+sentinel", "rediss+sentinel"}
 #: Connections one client may hold, unless told otherwise.
-MAX_CONNECTIONS = 32
+MAX_CONNECTIONS = 48
 #: Seconds to wait for a free connection when there is no socket timeout.
 POOL_WAIT_S = 5.0
 

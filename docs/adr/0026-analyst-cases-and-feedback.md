@@ -62,8 +62,9 @@ Search by transaction, user or device read the log until its page was full, so a
 that is not there cost the whole log. The score log now keeps an index: one sorted set whose
 members are a lookup term and the entry's position, in that order, so one range read finds
 the newest entries of one user. One script writes the entry and its index members and takes
-trimmed entries out of both, so the index never outgrows the log. It costs about 300 bytes
-per entry: roughly 15 MB at the default 50,000 entries, 0.6 MB on the demo's 2,000.
+trimmed entries out of both, so the index never outgrows the log. It costs about 380 bytes
+per entry (measured on Redis 7): 19 MB at the default 50,000 entries, 0.8 MB on the demo's
+2,000. On 20,000 entries a search for a user who is not there went from 310 ms to under 1.
 
 Entries written by a version without the index, before this deploy or during a rollback, are
 not in it. The script notices them (the newest entry is not the one it wrote last), starts
