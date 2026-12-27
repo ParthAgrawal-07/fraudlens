@@ -49,6 +49,7 @@ from fraudlens.api.schemas import (
 from fraudlens.api.score_buffer import ScoreBuffer
 from fraudlens.api.security import AccessDeniedError, Guard
 from fraudlens.api.sessions import add_session_routes
+from fraudlens.api.webhooks import add_webhook_route
 from fraudlens.core.access import AccessPolicy, Permission, Principal
 from fraudlens.core.batching import BatchTimeoutError
 from fraudlens.core.cases import CaseExistsError, CaseStateError, CaseStore, UnknownCaseError
@@ -73,6 +74,7 @@ from fraudlens.core.scoring import (
     ScoringService,
 )
 from fraudlens.core.twostep import TwoStep
+from fraudlens.core.webhooks import WebhookVerifier
 
 log = logging.getLogger("fraudlens.api")
 #: Seconds a client should wait before retrying when the feature store is down.
@@ -142,6 +144,7 @@ def create_app(
     limiters: Limiters | None = None,
     asset_cdn: str = "",
     two_step: TwoStep | None = None,
+    webhooks: WebhookVerifier | None = None,
 ) -> FastAPI:
     """The API. ``access`` (FL-72) sets authentication, roles and rate limits; None, as in
     most tests, is open access with no limit. ``audit`` (FL-73) records labels and refused
@@ -150,7 +153,8 @@ def create_app(
     sends a span per request. ``cache`` (FL-88) keeps risk trends for ``trends_cache_s``.
     ``limiters`` (FL-90) count requests for every instance; None counts in this one.
     ``asset_cdn`` (FL-92) is the CDN folder with this build's page files.
-    ``two_step`` (FL-94) makes some keys need a one-time code."""
+    ``two_step`` (FL-94) makes some keys need a one-time code. ``webhooks`` (FL-95)
+    checks the signature of chargeback webhooks; None turns them off."""
     metrics = ApiMetrics()
     once = Idempotent(idempotency, metrics)
     guard = Guard(access or AccessPolicy(rate_per_minute=0), limiters, two_step)
@@ -163,6 +167,26 @@ def create_app(
         except Exception:  # the request already succeeded or failed on its own
             metrics.audit_failures.inc()
             log.exception("audit entry not stored", extra={"action": entry.get("action")})
+
+    def record_label(
+        body: LabelIn, request: Request, principal: Principal, source: str | None = None
+    ) -> bool:
+        recorded = _service(request).label(
+            body.transaction_id, body.is_fraud, labelled_at=body.labelled_at
+        )
+        metrics.labels.labels("recorded" if recorded else "already_labelled").inc()
+        entry = {
+            "actor": principal.key_id,
+            "request_id": request.state.request_id,
+            "transaction_id": body.transaction_id,
+            "is_fraud": body.is_fraud,
+            "labelled_at": body.labelled_at.isoformat(),
+            "recorded": recorded,
+            **({"source": source} if source else {}),
+        }
+        audit_record({"action": "label", **entry})
+        log.info("label", extra=entry)
+        return recorded
 
     app = FastAPI(
         title=title,
@@ -238,24 +262,10 @@ def create_app(
         principal: Principal = Depends(guard.require(Permission.LABEL)),  # noqa: B008
     ) -> Any:
         def work() -> LabelOut:
-            recorded = _service(request).label(
-                body.transaction_id, body.is_fraud, labelled_at=body.labelled_at
-            )
-            metrics.labels.labels("recorded" if recorded else "already_labelled").inc()
-            entry = {
-                "actor": principal.key_id,
-                "request_id": request.state.request_id,
-                "transaction_id": body.transaction_id,
-                "is_fraud": body.is_fraud,
-                "labelled_at": body.labelled_at.isoformat(),
-                "recorded": recorded,
-            }
-            audit_record({"action": "label", **entry})
-            log.info("label", extra=entry)
             return LabelOut(
                 request_id=request.state.request_id,
                 transaction_id=body.transaction_id,
-                recorded=recorded,
+                recorded=record_label(body, request, principal),
             )
 
         return once.run(idempotency_key, request, principal, body, work)
@@ -276,6 +286,7 @@ def create_app(
     _add_ops_routes(app, guard, metrics, build)
     _add_audit_route(app, guard, audit)
     add_session_routes(app, guard, audit_record)
+    add_webhook_route(app, guard, webhooks, once, record_label)
     add_investigation_routes(
         app, guard, cases, audit_record, once, trends_cache=TrendsCache(cache, trends_cache_s)
     )

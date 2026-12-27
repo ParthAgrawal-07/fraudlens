@@ -72,6 +72,9 @@ follow [Semantic Versioning](https://semver.org/). Each story is a GitHub issue 
 - A second factor for the keys people use: with `FRAUDLENS_TOTP_SECRETS` a key opens the
   dashboard only together with a code from an authenticator app, as a session that ends after
   8 hours or on sign-out (FL-94, ADR-0034).
+- `POST /v1/webhooks/chargebacks` records labels from a payment provider's webhooks. The
+  signature (Standard Webhooks, HMAC-SHA256) and the time are checked before anything else,
+  and a message sent twice counts once (`FRAUDLENS_WEBHOOK_SECRETS`, FL-95, ADR-0035).
 
 ### Delivery
 - Continuous deployment: when CI passes on a push to `main`, `deploy.yml` builds the API
