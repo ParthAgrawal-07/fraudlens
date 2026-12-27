@@ -9,5 +9,5 @@ _PAGE = (Path(__file__).parent / "dashboard.html").read_text(encoding="utf-8")
 
 def dashboard_page(*, needs_key: bool = False, cdn: str = "") -> str:
     return _PAGE.replace(
-        "__ASSETS__", asset_tags("dashboard.css", "dashboard.js", cdn=cdn)
+        "__ASSETS__", asset_tags("ui.css", "dashboard.css", "ui.js", "dashboard.js", cdn=cdn)
     ).replace("__KEY_HIDDEN__", "" if needs_key else "hidden")

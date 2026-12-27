@@ -138,6 +138,14 @@ function showScore(data, body, elapsed) {
 
 function problem(response, data) {
   const issue = data?.errors?.[0];
+  for (const error of data?.errors || []) {
+    const input = {amount: "amount", user_key: "user", product_cd: "product", device_type: "device"}[error.loc?.at(-1)];
+    if (input) fieldError(el(input), error.msg + ".");
+  }
+  if (response.status === 401 && !el("key-field").hidden) {
+    fieldError(el("api-key"), el("api-key").value.trim() ? "This key is not valid." : el("api-key").dataset.missing);
+  }
+  if (response.status === 403) fieldError(el("api-key"), "This key may not score payments. Use a scorer or admin key.");
   const explanation = issue?.msg ? issue.loc.slice(1).join(" ") + " " + issue.msg : data?.detail;
   const message = typeof explanation === "string" ? explanation : "Check service readiness and try again later.";
   const ref = data?.request_id || response.headers.get("x-request-id");
@@ -159,14 +167,28 @@ async function sendOnce(headers, body) {
 
 el("user").addEventListener("change", selectUser);
 el("score").addEventListener("input", example);
+setUpForm(el("score"));
 el("score").addEventListener("reset", () => {
+  const before = ["user", "amount", "product", "device"].map(id => [id, el(id).value]);
+  // Undo brings back what was typed; the result of an earlier score is in the list below.
+  setTimeout(() => {  // once the browser has reset the fields
+    selectUser();
+    el("api-key").value = sessionStorage.getItem("fraudlens-key") || "";
+    if (before.some(([id, value]) => el(id).value !== value)) {
+      toast("Form reset", {id: "form-reset", undo: () => {
+        el("user").value = before[0][1];
+        selectUser();
+        for (const [id, value] of before) el(id).value = value;
+        example();
+      }});
+    }
+  });
   clearResult();
   assessment("", "Waiting", "Ready to score", "Submit a payment to see its decision and estimated risk.");
-  queueMicrotask(() => { selectUser(); el("api-key").value = sessionStorage.getItem("fraudlens-key") || ""; });
 });
 el("score").addEventListener("submit", async event => {
   event.preventDefault();
-  if (el("fields").disabled) return;
+  if (el("fields").disabled || !check(el("score"))) return;
   const body = payment();
   const start = performance.now();
   const hadFocus = el("score").contains(document.activeElement);

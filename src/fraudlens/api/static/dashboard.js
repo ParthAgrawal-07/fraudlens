@@ -1,12 +1,13 @@
 "use strict";
 const el = id => document.getElementById(id);
+const plainStatus = words => { el("status").textContent = words; };
 const fmtPct = p => p == null ? "n/a" : (100 * p).toFixed(1) + "%";
 const fmtTime = s => s ? new Date(s).toLocaleString([], {dateStyle:"short", timeStyle:"short"}) : "";
 const plural = (n, word) => n.toLocaleString() + " " + word + (n === 1 ? "" : "s");
 let current = null;       // the open case, as the server last told it
 const unsaved = [];       // changes shown before the server has answered (FL-89)
 let saves = Promise.resolve();
-let resolving = null;     // the case whose resolution is on its way
+const resolving = new Set();  // the cases whose resolution is on its way
 
 function text(tag, value, cls) {
   const node = document.createElement(tag);
@@ -48,13 +49,12 @@ function headers() {
 const needsKey = () => !el("key-field").hidden && !el("api-key").value.trim();
 
 function fail(reason) {
-  el("error-text").textContent = reason;
-  el("error").hidden = false;
+  toast(reason, {id: "error", error: true});
   throw new Error(reason);
 }
 
 async function api(path, options = {}, newer = null) {
-  el("error").hidden = true;
+  dismiss("error");
   const limit = AbortSignal.timeout(20000);
   let response;
   try {
@@ -70,6 +70,11 @@ async function api(path, options = {}, newer = null) {
   }
   const data = await response.json().catch(() => null);
   if (newer?.aborted) throw newer.reason;
+  if (response.status === 401 || response.status === 403) {
+    const right = response.status === 401 ? "This key is not valid." : "This key may not do that. Use an analyst or admin key.";
+    if (!el("key-field").hidden) fieldError(el("api-key"), right);
+    fail(right);
+  }
   if (!response.ok) {
     fail("HTTP " + response.status + ": " + ((data && (data.detail || data.title)) || "Request failed"));
   }
@@ -79,7 +84,8 @@ async function api(path, options = {}, newer = null) {
 /** A change, with a key that makes sending it again safe (FL-83). */
 function change(method, path, body) {
   const key = "ui-" + Date.now() + "-" + Math.random().toString(36).slice(2);
-  return api(path, {method, body: JSON.stringify(body), headers: {"idempotency-key": key}});
+  // keepalive: it still arrives when the page is left right after.
+  return api(path, {method, body: JSON.stringify(body), headers: {"idempotency-key": key}, keepalive: true});
 }
 
 /** Only the newest request of each kind counts; asking again cancels the one before. */
@@ -165,7 +171,7 @@ class List {
       this.body.setAttribute("data-ready", "");
       this.draw(from);
       for (const row of [...this.body.rows].slice(from)) row.classList.add("new");
-      el("status").textContent = plural(this.items.length, this.id === "cases" ? "case" : "transaction") + " listed";
+      plainStatus(plural(this.items.length, this.id === "cases" ? "case" : "transaction") + " listed");
     } catch (error) {
       if (signal.aborted) return;
       if (!this.body.hasAttribute("data-ready")) {
@@ -217,12 +223,23 @@ const results = new List("results", 8, {
     if (!Object.values(filters()).some(Boolean)) {
       return message("No payments scored yet", "Each scored payment is listed here.", scoreLink());
     }
-    const clear = button("Clear the filters", () => { el("search").reset(); results.load(); });
+    const clear = button("Clear the filters", clearFilters);
     return list.cursor
       ? message("No match so far", "Looked at the " + plural(list.scanned, "newest score") + ". Show older looks further back.", clear)
       : message("No match", "Looked through every score kept.", clear);
   }
 });
+
+function clearFilters() {
+  const fields = [...el("search").elements].filter(input => input.id);
+  const before = fields.map(input => input.value);
+  el("search").reset();
+  results.load();
+  toast("Filters cleared", {id: "cleared", undo: () => {
+    fields.forEach((input, i) => { input.value = before[i]; });
+    results.load();
+  }});
+}
 
 const cases = new List("cases", 7, {
   path: cursor => "/v1/cases?" + query({status: el("case-status").value, cursor}),
@@ -291,7 +308,7 @@ function drawTrend(svg, buckets) {
   const width = 720 / Math.max(1, buckets.length);
   buckets.forEach((b, i) => {
     let y = 160;
-    for (const [key, color] of [["review", "#e0a12b"], ["block", "#d84f46"]]) {
+    for (const key of ["review", "block"]) {
       const h = 150 * b[key] / max;
       if (!h) continue;
       y -= h;
@@ -300,7 +317,7 @@ function drawTrend(svg, buckets) {
       rect.setAttribute("y", y.toFixed(1));
       rect.setAttribute("width", Math.max(1, width - 2).toFixed(1));
       rect.setAttribute("height", h.toFixed(1));
-      rect.setAttribute("fill", color);
+      rect.style.fill = "var(--" + key + ")";
       const title = document.createElementNS("http://www.w3.org/2000/svg", "title");
       title.textContent = fmtTime(b.start) + ": " + b[key] + " " + key + (b[key] === 1 ? "" : "s");
       rect.append(title);
@@ -315,7 +332,7 @@ async function openCase(transactionId, trigger) {
   trigger.disabled = true;
   try {
     const created = await change("POST", "/v1/cases", {transaction_id: transactionId});
-    el("status").textContent = "Case " + created.case_id + " opened";
+    toast("Case " + created.case_id + " opened");
     el("case-status").value = "open";
     await cases.load();
     transition(() => {
@@ -340,6 +357,7 @@ function withUnsaved(c) {
 }
 
 function showCase(c) {
+  fieldError(el("c-note"), "");
   current = c;
   el("detail").hidden = false;
   el("c-note").value = "";
@@ -356,7 +374,7 @@ function drawCase() {
     el("notes").append(text("li", c.status === "closed" ? "Closed without a note." : "No notes yet. Write down what you checked.", "small"));
   }
   for (const node of el("case-form").querySelectorAll("button")) {
-    node.disabled = c.status === "closed" || resolving === c.case_id;
+    node.disabled = c.status === "closed" || resolving.has(c.case_id);
   }
 }
 
@@ -379,7 +397,7 @@ function save() {
   if (!current) return;
   const body = typed();
   if (!body.note && !body.assignee) {
-    el("status").textContent = "Nothing to save yet";
+    fieldError(el("c-note"), "Write a note or name someone to assign it to.");
     el("c-note").focus();
     return;
   }
@@ -394,7 +412,7 @@ function save() {
     let saved = null;
     try {
       saved = await change("PATCH", "/v1/cases/" + case_id, body);
-      el("status").textContent = "Case " + case_id + " saved";
+      toast("Case " + case_id + " saved");
     } catch { /* the error banner explains it */ }
     unsaved.splice(unsaved.indexOf(mine), 1);
     const open = current.case_id === case_id;
@@ -408,17 +426,29 @@ function save() {
   });
 }
 
-/** A resolution records the payment's label, so it shows only once the server has it. */
+const closing = {fraud: "closes as fraud", legitimate: "closes as legitimate", inconclusive: "closes as inconclusive"};
+
+/**
+ * A resolution records the payment's label, which cannot be taken back. So it waits a few
+ * seconds for an undo first, and shows only once the server has it.
+ */
 async function resolve(resolution) {
   if (!current) return;
   const case_id = current.case_id;
-  resolving = case_id;
+  const along = typed();
+  resolving.add(case_id);
   drawCase();
+  if (!await undoable("Case " + case_id + " " + closing[resolution])) {
+    resolving.delete(case_id);
+    drawCase();
+    plainStatus("Undone. Case " + case_id + " stays open");
+    return;
+  }
   await saves;  // a note that failed to save is back in its box by now, and goes along
-  const body = {...(current.case_id === case_id && typed()), resolution};
+  const body = {...(current.case_id === case_id ? typed() : along), resolution};
   try {
     const closed = await change("PATCH", "/v1/cases/" + case_id, body);
-    el("status").textContent = "Case " + case_id + " " + closed.status;
+    toast("Case " + case_id + " closed" + (closed.label_recorded ? " and its label recorded" : ""));
     const open = current.case_id === case_id;
     if (open) current = closed;
     transition(() => {
@@ -426,7 +456,7 @@ async function resolve(resolution) {
       place(closed);
     });
   } catch { /* the error banner explains it */ } finally {
-    resolving = null;
+    resolving.delete(case_id);
     drawCase();
   }
 }
@@ -441,15 +471,18 @@ function searchSoon() {
 }
 
 el("search").addEventListener("input", searchSoon);
-el("search").addEventListener("submit", e => { e.preventDefault(); clearTimeout(typing); results.load(); });
+el("search").addEventListener("submit", e => { e.preventDefault(); clearTimeout(typing); if (check(el("search"))) results.load(); });
 el("hours").addEventListener("change", loadTrends);
 el("case-status").addEventListener("change", () => cases.load());
 el("case-form").addEventListener("submit", e => { e.preventDefault(); save(); });
 for (const node of document.querySelectorAll("[data-resolve]")) {
   node.addEventListener("click", () => resolve(node.dataset.resolve));
 }
-el("error-close").addEventListener("click", () => { el("error").hidden = true; });
+setUpForm(el("search"));
+setUpForm(el("case-form"));
+el("case-form").addEventListener("input", () => fieldError(el("c-note"), ""));
 el("api-key").value = sessionStorage.getItem("fraudlens-key") || "";
+el("api-key").addEventListener("input", () => fieldError(el("api-key"), ""));
 el("api-key").addEventListener("change", () => refresh());
 
 function refresh() {
