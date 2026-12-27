@@ -1,0 +1,83 @@
+# FL-98 (ADR-0038): update pull requests, gathered so that there are a few a month and not one
+# per package. Security updates do not wait for the month; they need "Dependabot security
+# updates" switched on in the repository settings. Nothing merges by itself: CI runs on each
+# pull request, and a merge deploys.
+version: 2
+
+updates:
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: monthly
+      time: "09:00"
+      timezone: Asia/Kolkata
+    # A release this young may still be pulled back or turn out to be malicious.
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: build
+      include: scope
+    groups:
+      python: # a major version comes in a pull request of its own
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+      time: "09:00"
+      timezone: Asia/Kolkata
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: ci
+      include: scope
+    groups:
+      actions:
+        patterns: ["*"]
+
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: monthly
+      time: "09:00"
+      timezone: Asia/Kolkata
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: build
+      include: scope
+    ignore: # the lock file is resolved for Python 3.12 only
+      - dependency-name: python
+        update-types: [version-update:semver-major, version-update:semver-minor]
+
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule:
+      interval: monthly
+      time: "09:00"
+      timezone: Asia/Kolkata
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: build
+      include: scope
+    groups:
+      images:
+        update-types: [minor, patch]
+
+  - package-ecosystem: npm
+    directory: /tools/mermaid-check
+    schedule:
+      interval: monthly
+      time: "09:00"
+      timezone: Asia/Kolkata
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: build
+      include: scope
+    groups:
+      mermaid-check:
+        patterns: ["*"]
