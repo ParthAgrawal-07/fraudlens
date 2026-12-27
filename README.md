@@ -203,6 +203,7 @@ the real-data numbers are still to be filled.
 | [0034](docs/adr/0034-second-factor-for-people.md) | A second factor for the keys people use |
 | [0035](docs/adr/0035-signed-chargeback-webhooks.md) | Signed chargeback webhooks |
 | [0036](docs/adr/0036-error-tracking.md) | Error tracking inside FraudLens |
+| [0037](docs/adr/0037-feature-flags.md) | Feature flags an admin can turn while the API runs |
 
 ## Testing strategy
 
@@ -507,6 +508,24 @@ once, with its traceback, the request id and the build
 ([ADR 0036](docs/adr/0036-error-tracking.md)). An admin sees them at the bottom of `/dashboard`
 or with `GET /v1/errors`, and marks them as fixed there. `fraudlens_errors_total` counts them for
 the `FraudLensUnexpectedError` alert.
+
+### Feature flags
+
+An admin turns these without a restart, at the bottom of `/dashboard` or with the API
+([ADR 0037](docs/adr/0037-feature-flags.md)). Every process follows within five seconds, and the
+change is in the audit trail.
+
+| Flag | What it does | Default |
+|---|---|---|
+| `candidate-model` | the candidate decides for this share of cards | `FRAUDLENS_AB_TREATMENT_SHARE` |
+| `direct-explanations` | reasons from the served model for this share of cards | `FRAUDLENS_EXPLANATIONS` |
+| `chargeback-webhooks` | off tells providers to send again later | on |
+| `page-error-reports` | keep the script errors that the pages report | on |
+
+```bash
+curl -X PUT -H "Authorization: Bearer $ADMIN_KEY" -H 'Content-Type: application/json' \
+  -d '{"percentage": 10}' https://<host>/v1/flags/direct-explanations
+```
 
 ### Redis failover, audit trail and retention
 

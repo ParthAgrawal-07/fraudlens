@@ -23,6 +23,7 @@ class Permission(StrEnum):
     INVESTIGATE = "investigate"  # read scored transactions, cases and trends
     METRICS = "metrics"  # GET /metrics
     AUDIT = "audit"  # GET /v1/audit (FL-73)
+    CONFIGURE = "configure"  # read and turn feature flags (FL-97)
 
 
 class Role(StrEnum):

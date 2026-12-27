@@ -78,6 +78,9 @@ follow [Semantic Versioning](https://semver.org/). Each story is a GitHub issue 
 - Error tracking without another service: unexpected errors of the API and script errors of
   its pages are counted together by cause, with traceback, request id and build, in a list for
   admins (`GET /v1/errors` and the dashboard), and raise an alert (FL-96, ADR-0036).
+- Feature flags that an admin turns without a restart, for everyone or for a share of cards:
+  the candidate model, direct explanations, chargeback webhooks and page error reports
+  (`/v1/flags` and the dashboard, FL-97, ADR-0037).
 
 ### Delivery
 - Continuous deployment: when CI passes on a push to `main`, `deploy.yml` builds the API

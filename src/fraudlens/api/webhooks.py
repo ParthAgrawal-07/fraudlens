@@ -19,6 +19,7 @@ from fraudlens.api.idempotency import Idempotent
 from fraudlens.api.schemas import LabelIn
 from fraudlens.api.security import Guard
 from fraudlens.core.access import Principal, Role
+from fraudlens.core.flags import WEBHOOKS, FeatureFlags
 from fraudlens.core.webhooks import WebhookVerifier
 
 #: Who a webhook acts as in logs, limits and the audit trail.
@@ -79,12 +80,16 @@ def add_webhook_route(
         responses={
             401: {"description": "Not signed with our secret, or too old."},
             404: {"description": "No such payment was scored, or webhooks are off."},
+            503: {"description": "Switched off for now, or Redis is down; send it again."},
         },
     )
     def chargeback(request: Request, body: bytes = Depends(signed_body)) -> Any:
         """A provider's signed message. ``chargeback.resolved`` with ``data`` as in
         ``POST /v1/labels`` records the label. Sent again with the same ``webhook-id``, it
         gets the first answer."""
+        flags: FeatureFlags = request.app.state.flags
+        if not flags.on(WEBHOOKS):  # a provider keeps the message and sends it again
+            raise HTTPException(503, "webhooks are switched off", {"Retry-After": "3600"})
         event = _parse(WebhookIn, body)
 
         def work() -> WebhookOut:

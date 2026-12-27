@@ -18,6 +18,7 @@ from fraudlens.adapters.redis_idempotency import RedisIdempotencyStore
 from fraudlens.api.app import create_app
 from fraudlens.api.webhook_secret import main
 from fraudlens.core.access import FAILURE_BURST, AccessPolicy, KeyRing, generate_key, hash_key
+from fraudlens.core.flags import WEBHOOKS
 from fraudlens.core.webhooks import InvalidSignatureError, WebhookVerifier, new_secret, sign
 from tests.serving.conftest import ServiceFactory
 from tests.serving.test_api import BODY
@@ -66,6 +67,16 @@ def client(make_service: ServiceFactory) -> Iterator[TestClient]:
         auth = {"authorization": f"Bearer {KEY}"}
         assert test_client.post("/v1/score", json=BODY, headers=auth).status_code == 200
         yield test_client
+
+
+def test_while_switched_off_the_provider_is_told_to_send_it_again(client: TestClient) -> None:
+    auth = {"authorization": f"Bearer {KEY}"}
+    flag = f"/v1/flags/{WEBHOOKS}"
+    assert client.put(flag, json={"percentage": 0}, headers=auth).status_code == 200
+    refused = _send(client)
+    assert (refused.status_code, refused.headers["retry-after"]) == (503, "3600")
+    assert client.delete(flag, headers=auth).status_code == 200
+    assert _send(client).json()["status"] == "recorded"
 
 
 def _trail(client: TestClient) -> list[dict[str, Any]]:

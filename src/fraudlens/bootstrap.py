@@ -19,6 +19,7 @@ from fraudlens.adapters.redis_cases import RedisCaseStore
 from fraudlens.adapters.redis_connection import connect
 from fraudlens.adapters.redis_errors import RedisErrorTracker
 from fraudlens.adapters.redis_features import RedisOnlineFeatureEngine
+from fraudlens.adapters.redis_flags import RedisFlagStore
 from fraudlens.adapters.redis_idempotency import RedisIdempotencyStore
 from fraudlens.adapters.redis_ratelimit import RedisTokenBucketLimiter
 from fraudlens.adapters.redis_score_log import RedisScoreLog
@@ -30,6 +31,7 @@ from fraudlens.core.batching import MicroBatcher
 from fraudlens.core.breaker import CircuitBreaker
 from fraudlens.core.demo import demo_transactions
 from fraudlens.core.features import FeatureConfig, FeatureStoreUnavailableError
+from fraudlens.core.flags import FeatureFlags, catalogue
 from fraudlens.core.optimized import OptimizedModels
 from fraudlens.core.policy import StudentPolicy
 from fraudlens.core.ports import Clock, RawDataDownloader, TensorModel
@@ -225,6 +227,7 @@ def build_scoring_service(
     *,
     engine: RedisOnlineFeatureEngine | None = None,
     client: Redis | None = None,
+    flags: FeatureFlags | None = None,
 ) -> ScoringService:
     """The FL-18 scoring service: the bundle at ``FRAUDLENS_BUNDLE_DIR``, its student in ONNX
     Runtime, the Redis online features (with the bundle's feature config), the clock and
@@ -259,6 +262,26 @@ def build_scoring_service(
         ab_salt=settings.ab_salt,
         optimizations=settings.optimizations,
         explanations=settings.explanations,
+        flags=flags,
+    )
+
+
+def build_flags(settings: Settings, client: Redis | None = None) -> FeatureFlags:
+    """FL-97: the switches of this deployment, starting at what its settings say."""
+    return FeatureFlags(
+        catalogue(
+            candidate_share=settings.ab_treatment_share if settings.candidate_dir else None,
+            # Direct explanations score a batch per request, which micro-batching cannot take.
+            direct_reasons=None
+            if settings.uses("microbatch")
+            else settings.explanations == "direct",
+            webhooks=bool(settings.webhook_secrets.get_secret_value()),
+        ),
+        RedisFlagStore(
+            client or build_redis(settings),
+            settings.redis_prefix,
+            breaker=build_breaker(settings, "feature flags"),
+        ),
     )
 
 
@@ -362,13 +385,15 @@ def build_app(settings: Settings | None = None) -> FastAPI:
     records = build_breaker(resolved, "cases and audit")
     redis = build_redis(resolved)
     access = build_access_policy(resolved)
+    flags = build_flags(resolved, redis)
     return create_app(
-        lambda: start_scoring_service(resolved, redis),
+        lambda: start_scoring_service(resolved, redis, flags),
         access=access,
         two_step=build_two_step(resolved, access, redis),
         errors=RedisErrorTracker(
             redis, resolved.redis_prefix, breaker=build_breaker(resolved, "errors")
         ),
+        flags=flags,
         webhooks=WebhookVerifier.parse(resolved.webhook_secrets.get_secret_value()),
         max_body_bytes=resolved.max_body_bytes,
         audit=build_audit_log(resolved, records, redis),
@@ -425,14 +450,16 @@ def build_two_step(
     )
 
 
-def start_scoring_service(settings: Settings, client: Redis | None = None) -> ScoringService:
+def start_scoring_service(
+    settings: Settings, client: Redis | None = None, flags: FeatureFlags | None = None
+) -> ScoringService:
     """Build the scoring service, warm its models and, when asked, seed the demo customers.
 
     Seeding needs Redis; if Redis is not up yet the API still starts (``/ready`` says 503
     until it is) and the demo customers simply start with no history (FL-22).
     """
     service = (
-        build_scoring_service(settings, client=client)
+        build_scoring_service(settings, client=client, flags=flags)
         if client is not None
         else build_scoring_service(settings)
     )

@@ -22,6 +22,7 @@ from fraudlens.api.metrics import ApiMetrics
 from fraudlens.api.security import AccessDeniedError, Guard
 from fraudlens.core.access import Permission, Principal
 from fraudlens.core.errors import MAX_MESSAGE, ErrorReport, ErrorTracker, report_exception, scrub
+from fraudlens.core.flags import PAGE_ERRORS, FeatureFlags
 
 log = logging.getLogger("fraudlens.api.errors")
 
@@ -131,6 +132,7 @@ def add_error_routes(
     guard: Guard,
     collector: ErrorCollector,
     audit_record: Callable[[dict[str, Any]], None],
+    flags: FeatureFlags,
 ) -> None:
     @app.post("/v1/client-errors", status_code=204, tags=["errors"])
     def client_error(body: BrowserErrorIn, request: Request) -> Response:
@@ -141,6 +143,8 @@ def add_error_routes(
                 403, "cross-origin", "Forbidden", "Only FraudLens's own pages report errors."
             )
         guard.spend_by_address(request)
+        if not flags.on(PAGE_ERRORS):
+            return Response(status_code=204)
         collector.add(
             ErrorReport(
                 kind="browser",
