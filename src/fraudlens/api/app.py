@@ -27,6 +27,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from fraudlens.api.assets import OWN, add_asset_route
 from fraudlens.api.compression import CompressionMiddleware
 from fraudlens.api.dashboard import dashboard_page
+from fraudlens.api.errors import ErrorCollector, add_error_routes
 from fraudlens.api.idempotency import IdempotencyKey, Idempotent
 from fraudlens.api.investigation import StreamCursor, TrendsCache, add_investigation_routes
 from fraudlens.api.landing import landing_page
@@ -53,6 +54,7 @@ from fraudlens.api.webhooks import add_webhook_route
 from fraudlens.core.access import AccessPolicy, Permission, Principal
 from fraudlens.core.batching import BatchTimeoutError
 from fraudlens.core.cases import CaseExistsError, CaseStateError, CaseStore, UnknownCaseError
+from fraudlens.core.errors import ErrorTracker
 from fraudlens.core.features import (
     FeatureStoreUnavailableError,
     OutOfOrderEventError,
@@ -97,11 +99,20 @@ class Timeouts:
 
 
 def _lifespan(
-    service_factory: ServiceFactory, metrics: ApiMetrics, tracer: Tracer | None = None
+    service_factory: ServiceFactory,
+    metrics: ApiMetrics,
+    collector: ErrorCollector,
+    tracer: Tracer | None = None,
 ) -> Callable[[FastAPI], AbstractAsyncContextManager[None]]:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        service = service_factory()
+        collector.start()
+        try:
+            service = service_factory()
+        except Exception:
+            log.exception("the API could not start")
+            collector.stop()
+            raise
         app.state.service = service
         bundle = service.bundle
         metrics.model_info.labels(service.model_version, bundle.data_version).set(1)
@@ -121,6 +132,7 @@ def _lifespan(
                 service.score_log = sink
             service.close()
             app.state.service = None
+            collector.stop()
             if tracer is not None:
                 tracer.close()
 
@@ -145,6 +157,7 @@ def create_app(
     asset_cdn: str = "",
     two_step: TwoStep | None = None,
     webhooks: WebhookVerifier | None = None,
+    errors: ErrorTracker | None = None,
 ) -> FastAPI:
     """The API. ``access`` (FL-72) sets authentication, roles and rate limits; None, as in
     most tests, is open access with no limit. ``audit`` (FL-73) records labels and refused
@@ -154,8 +167,10 @@ def create_app(
     ``limiters`` (FL-90) count requests for every instance; None counts in this one.
     ``asset_cdn`` (FL-92) is the CDN folder with this build's page files.
     ``two_step`` (FL-94) makes some keys need a one-time code. ``webhooks`` (FL-95)
-    checks the signature of chargeback webhooks; None turns them off."""
+    checks the signature of chargeback webhooks; None turns them off. ``errors`` (FL-96)
+    keeps unexpected errors; without it they are only logged and counted."""
     metrics = ApiMetrics()
+    collector = ErrorCollector(errors, metrics, build or "")
     once = Idempotent(idempotency, metrics)
     guard = Guard(access or AccessPolicy(rate_per_minute=0), limiters, two_step)
 
@@ -192,7 +207,7 @@ def create_app(
         title=title,
         version="1",
         summary="Real-time card fraud scoring with reasons.",
-        lifespan=_lifespan(service_factory, metrics, tracer),
+        lifespan=_lifespan(service_factory, metrics, collector, tracer),
     )
     app.state.service = None
     app.state.metrics = metrics
@@ -286,6 +301,7 @@ def create_app(
     _add_ops_routes(app, guard, metrics, build)
     _add_audit_route(app, guard, audit)
     add_session_routes(app, guard, audit_record)
+    add_error_routes(app, guard, collector, audit_record)
     add_webhook_route(app, guard, webhooks, once, record_label)
     add_investigation_routes(
         app, guard, cases, audit_record, once, trends_cache=TrendsCache(cache, trends_cache_s)

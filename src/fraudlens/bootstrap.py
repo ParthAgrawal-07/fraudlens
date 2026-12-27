@@ -17,6 +17,7 @@ from fraudlens.adapters.redis_audit_log import RedisAuditLog
 from fraudlens.adapters.redis_cache import RedisCache
 from fraudlens.adapters.redis_cases import RedisCaseStore
 from fraudlens.adapters.redis_connection import connect
+from fraudlens.adapters.redis_errors import RedisErrorTracker
 from fraudlens.adapters.redis_features import RedisOnlineFeatureEngine
 from fraudlens.adapters.redis_idempotency import RedisIdempotencyStore
 from fraudlens.adapters.redis_ratelimit import RedisTokenBucketLimiter
@@ -365,6 +366,9 @@ def build_app(settings: Settings | None = None) -> FastAPI:
         lambda: start_scoring_service(resolved, redis),
         access=access,
         two_step=build_two_step(resolved, access, redis),
+        errors=RedisErrorTracker(
+            redis, resolved.redis_prefix, breaker=build_breaker(resolved, "errors")
+        ),
         webhooks=WebhookVerifier.parse(resolved.webhook_secrets.get_secret_value()),
         max_body_bytes=resolved.max_body_bytes,
         audit=build_audit_log(resolved, records, redis),

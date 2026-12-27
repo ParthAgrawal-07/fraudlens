@@ -30,6 +30,13 @@ button.danger{background:#c8423a}
 button.link{background:none;color:var(--link);padding:4px}
 button:disabled{opacity:.6;cursor:wait}
 :focus-visible{outline:3px solid #818cf8;outline-offset:2px}
+summary{display:flex;align-items:baseline;justify-content:space-between;cursor:pointer}
+summary h2{margin:0}
+details[open] summary{margin-bottom:8px}
+.fault{border-top:1px solid var(--edge);padding:12px 0;display:grid;gap:4px}
+.fault .line{align-items:baseline;flex-wrap:nowrap}
+.fault strong{overflow-wrap:anywhere}
+.fault pre{overflow:auto;max-height:260px;margin:4px 0 0;padding:12px;border-radius:8px;background:var(--sunken);font-size:12px}
 .code{display:flex;gap:10px;align-items:start}
 .code input{width:9em;font-size:18px;letter-spacing:.2em;font-variant-numeric:tabular-nums}
 .code button{margin-top:4px;min-height:45px}

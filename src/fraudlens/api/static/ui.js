@@ -166,4 +166,23 @@ function setUpForm(form) {
   form.addEventListener("reset", () => { for (const input of form.elements) if (input.id) fieldError(input, ""); });
 }
 
+// ---------------------------------------------------------------- error reports
+
+/** Tell the API about a script error nobody caught (FL-96): at most five from one page. */
+let reports = 0;
+function sendReport(error, where = "") {
+  if (reports >= 5 || ["AbortError", "TimeoutError"].includes(error?.name)) return;
+  reports += 1;
+  // The first line of the stack that names a file, without the file's hash and host.
+  const place = where || (/([\w.-]+\.js):(\d+)/.exec(error?.stack || "") || []).slice(1).join(":");
+  fetch("/v1/client-errors", {method: "POST", keepalive: true, headers: {"content-type": "application/json"},
+    body: JSON.stringify({type: String(error?.name || "Error").slice(0, 100), page: location.pathname.slice(0, 200),
+      message: String(error?.message || error).slice(0, 2000), where: place.slice(0, 300)})}).catch(() => {});
+}
+addEventListener("error", event => {
+  // A file that did not load has no error object; its tag deals with it.
+  if (event instanceof ErrorEvent) sendReport(event.error || event, (event.filename || "").split("/").pop() + ":" + event.lineno);
+});
+addEventListener("unhandledrejection", event => sendReport(event.reason));
+
 setUpTheme();

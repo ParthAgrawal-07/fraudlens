@@ -65,3 +65,22 @@ tests:
           - exp_labels: {severity: warning, route: /v1/trends}
             exp_annotations:
               summary: "p95 latency of /v1/trends above 1 second for 10 minutes"
+
+  # FL-96: a single error in the API raises the alert, and it clears after ten quiet minutes.
+  - interval: 1m
+    input_series:
+      - series: 'fraudlens_errors_total{kind="server"}'
+        values: 0x4 1x30
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: FraudLensUnexpectedError
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: FraudLensUnexpectedError
+        exp_alerts:
+          - exp_labels: {severity: warning, kind: server}
+            exp_annotations:
+              summary: "unexpected server error; see /v1/errors"
+      - eval_time: 25m
+        alertname: FraudLensUnexpectedError
+        exp_alerts: []

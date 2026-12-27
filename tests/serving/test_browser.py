@@ -22,6 +22,7 @@ import uvicorn
 
 from fraudlens.adapters.redis_audit_log import RedisAuditLog
 from fraudlens.adapters.redis_cases import RedisCaseStore
+from fraudlens.adapters.redis_errors import RedisErrorTracker
 from fraudlens.adapters.redis_idempotency import RedisIdempotencyStore
 from fraudlens.adapters.redis_score_log import RedisScoreLog
 from fraudlens.adapters.redis_sessions import RedisSessionStore
@@ -647,3 +648,33 @@ def test_signing_in_with_a_key_and_a_code(browser: Any, two_step_url: tuple[str,
     sync_api.expect(page.locator("#cases")).to_contain_text("Enter your API key")
     assert "fls_" not in page.evaluate("JSON.stringify(sessionStorage)")
     page.close()
+
+
+# ---------------------------------------------------------------- FL-96: error tracking
+
+
+def test_a_script_error_reaches_the_admins_list(browser: Any, make_service: ServiceFactory) -> None:
+    redis = fakeredis.FakeRedis(decode_responses=True)
+    app = create_app(
+        _factory(make_service),
+        cases=RedisCaseStore(redis, "t"),
+        errors=RedisErrorTracker(redis, "t"),
+    )
+    for url in _serve(app):
+        page = browser.new_page()
+        page.goto(url + "/")
+        with page.expect_response("**/v1/client-errors") as sent:
+            page.evaluate("setTimeout(() => { null.amount; })")
+        assert sent.value.status == 204
+        with page.expect_response("**/v1/client-errors"):
+            page.evaluate("void Promise.reject(new RangeError('too many'))")
+
+        page.goto(url + "/dashboard")
+        errors = page.locator("#error-list")
+        page.locator("#errors summary").first.click()
+        sync_api.expect(errors.locator(".fault")).to_have_count(2)
+        sync_api.expect(errors).to_contain_text("RangeError: too many")
+        sync_api.expect(errors).to_contain_text("TypeError")
+        errors.get_by_role("button", name="Mark as fixed").first.click()
+        sync_api.expect(errors.locator(".fault")).to_have_count(1)
+        page.close()

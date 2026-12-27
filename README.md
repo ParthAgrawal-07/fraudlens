@@ -202,6 +202,7 @@ the real-data numbers are still to be filled.
 | [0033](docs/adr/0033-page-files-and-cdn.md) | Page files with content hashes, and a free CDN |
 | [0034](docs/adr/0034-second-factor-for-people.md) | A second factor for the keys people use |
 | [0035](docs/adr/0035-signed-chargeback-webhooks.md) | Signed chargeback webhooks |
+| [0036](docs/adr/0036-error-tracking.md) | Error tracking inside FraudLens |
 
 ## Testing strategy
 
@@ -498,6 +499,14 @@ the `analyst` or `admin` role and keeps it in that browser tab only. The same ac
 API routes: `GET /v1/transactions`, `GET /v1/trends`, `POST /v1/cases`, `GET /v1/cases`,
 `GET /v1/cases/{id}` and `PATCH /v1/cases/{id}`. Lists return `next_cursor`; send it back
 as `cursor` for the next page.
+
+### Error tracking
+
+Errors that the API or its pages did not expect are kept for 30 days, the same error counted
+once, with its traceback, the request id and the build
+([ADR 0036](docs/adr/0036-error-tracking.md)). An admin sees them at the bottom of `/dashboard`
+or with `GET /v1/errors`, and marks them as fixed there. `fraudlens_errors_total` counts them for
+the `FraudLensUnexpectedError` alert.
 
 ### Redis failover, audit trail and retention
 
