@@ -25,6 +25,7 @@ from fraudlens.adapters.redis_cases import RedisCaseStore
 from fraudlens.adapters.redis_idempotency import RedisIdempotencyStore
 from fraudlens.adapters.redis_score_log import RedisScoreLog
 from fraudlens.api.app import create_app
+from fraudlens.api.assets import ASSETS
 from fraudlens.core.access import AccessPolicy, KeyRing, generate_key, hash_key
 from fraudlens.core.scoring import ScoringService
 from tests.serving.conftest import ServiceFactory
@@ -361,7 +362,77 @@ def test_a_resolution_waits_for_the_server(browser: Any, open_url: str) -> None:
 def test_pages_cross_fade_only_when_motion_is_welcome(browser: Any, open_url: str) -> None:
     for path in ("/", "/dashboard"):
         page = browser.new_page()
-        css = page.request.get(open_url + path).text()
+        page.goto(open_url + path)
+        address = page.locator("link[rel=stylesheet]").get_attribute("href")
+        css = page.request.get(open_url + address).text()
         assert "@media (prefers-reduced-motion:no-preference)" in css
         assert "@view-transition{navigation:auto}" in css
         page.close()
+
+
+# ---------------------------------------------------------------- FL-92: page files
+
+CDN = "https://cdn.example/fraudlens@abc/"
+
+
+@pytest.fixture
+def cdn_url(make_service: ServiceFactory) -> Iterator[str]:
+    yield from _serve(create_app(_factory(make_service), asset_cdn=CDN))
+
+
+def test_a_page_loads_only_its_own_files(browser: Any, open_url: str) -> None:
+    page = browser.new_page()
+    files: list[str] = []
+    page.on(
+        "request", lambda r: files.append(r.url.rsplit("/", 1)[1]) if "/assets/" in r.url else None
+    )
+    page.goto(open_url + "/")
+    sync_api.expect(page.locator("#health")).to_have_attribute("data-ready", "true")
+    assert files
+    assert not [name for name in files if name.startswith("dashboard")]
+    page.close()
+
+
+def test_pages_use_the_cdn_copy(browser: Any, cdn_url: str) -> None:
+    page = browser.new_page()
+    served: list[str] = []
+
+    def cdn(route: Any) -> None:
+        name = route.request.url.removeprefix(CDN)
+        served.append(name)
+        route.fulfill(
+            body=ASSETS[name].body,
+            headers={
+                "content-type": ASSETS[name].media_type,
+                "access-control-allow-origin": "*",
+            },
+        )
+
+    page.route(CDN + "**", cdn)
+    page.goto(cdn_url + "/")
+    sync_api.expect(page.locator("#health")).to_have_attribute("data-ready", "true")
+    assert "landing.js" in served
+    assert "assets=own" not in page.url
+    page.close()
+
+
+@pytest.mark.parametrize("trouble", ["unreachable", "altered"])
+def test_a_cdn_in_trouble_does_not_break_a_page(browser: Any, cdn_url: str, trouble: str) -> None:
+    page = browser.new_page()
+    page.add_init_script("window.altered = false")
+
+    def cdn(route: Any) -> None:
+        if trouble == "unreachable":
+            route.abort()
+        else:
+            route.fulfill(
+                body="window.altered = true",
+                headers={"content-type": "text/javascript", "access-control-allow-origin": "*"},
+            )
+
+    page.route(CDN + "**", cdn)
+    page.goto(cdn_url + "/dashboard")
+    page.wait_for_url("**/dashboard?assets=own")
+    sync_api.expect(page.locator("#cases")).not_to_be_empty()
+    assert page.evaluate("window.altered") is False
+    page.close()

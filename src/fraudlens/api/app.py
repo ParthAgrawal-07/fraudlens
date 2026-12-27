@@ -24,6 +24,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from prometheus_client import CONTENT_TYPE_LATEST, CollectorRegistry, generate_latest, multiprocess
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from fraudlens.api.assets import OWN, add_asset_route
 from fraudlens.api.compression import CompressionMiddleware
 from fraudlens.api.dashboard import dashboard_page
 from fraudlens.api.idempotency import IdempotencyKey, Idempotent
@@ -137,13 +138,15 @@ def create_app(
     cache: Cache | None = None,
     trends_cache_s: int = 0,
     limiters: Limiters | None = None,
+    asset_cdn: str = "",
 ) -> FastAPI:
     """The API. ``access`` (FL-72) sets authentication, roles and rate limits; None, as in
     most tests, is open access with no limit. ``audit`` (FL-73) records labels and refused
     requests. ``build`` (FL-79) is the git commit /health reports. ``idempotency`` (FL-83)
     keeps the answers of requests sent with an ``Idempotency-Key``. ``tracer`` (FL-86)
     sends a span per request. ``cache`` (FL-88) keeps risk trends for ``trends_cache_s``.
-    ``limiters`` (FL-90) count requests for every instance; None counts in this one."""
+    ``limiters`` (FL-90) count requests for every instance; None counts in this one.
+    ``asset_cdn`` (FL-92) is the CDN folder with this build's page files."""
     metrics = ApiMetrics()
     once = Idempotent(idempotency, metrics)
     guard = Guard(access or AccessPolicy(rate_per_minute=0), limiters)
@@ -257,11 +260,12 @@ def create_app(
     def home(request: Request) -> HTMLResponse:
         """A small page with a scoring form and curl examples (FL-22)."""
         service: ScoringService | None = request.app.state.service
-        return HTMLResponse(
+        return _page(
             landing_page(
                 service.model_version if service else None,
                 seeded=bool(service and service.demo_seeded),
                 needs_key=guard.policy.required,
+                cdn=_cdn(request, asset_cdn),
             )
         )
 
@@ -272,11 +276,21 @@ def create_app(
     )
 
     @app.get("/dashboard", include_in_schema=False, response_class=HTMLResponse)
-    def dashboard() -> HTMLResponse:
+    def dashboard(request: Request) -> HTMLResponse:
         """The analyst dashboard (FL-75); its data needs an analyst key when auth is on."""
-        return HTMLResponse(dashboard_page(needs_key=guard.policy.required))
+        return _page(dashboard_page(needs_key=guard.policy.required, cdn=_cdn(request, asset_cdn)))
 
+    add_asset_route(app)
     return app
+
+
+def _cdn(request: Request, cdn: str) -> str:
+    return "" if request.query_params.get("assets") == OWN else cdn
+
+
+def _page(html: str) -> HTMLResponse:
+    # The page names its files by content, so it is the one thing to ask for every time.
+    return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
 
 
 def _count_score(metrics: ApiMetrics, result: ScoreResult) -> None:

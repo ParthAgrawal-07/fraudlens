@@ -148,7 +148,7 @@ async def test_the_dashboard_page_is_served(analyst: httpx.AsyncClient) -> None:
     assert page.is_success
     assert "Investigations" in page.text
     assert '<div id="key-field" class="panel" >' in page.text
-    assert "__SCRIPT__" not in page.text
+    assert "__ASSETS__" not in page.text
 
 
 async def test_without_a_case_store_the_routes_say_so(make_service: ServiceFactory) -> None:
