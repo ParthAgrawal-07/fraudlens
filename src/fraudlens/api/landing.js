@@ -69,6 +69,17 @@ function clearResult() {
   el("raw").textContent = "No response yet.";
 }
 
+/** Placeholder lines where the risk factors will be. */
+function waiting() {
+  for (const width of ["80%", "65%", "72%"]) {
+    const line = document.createElement("li");
+    line.setAttribute("aria-hidden", "true");
+    line.className = "bar";
+    line.style.width = width;
+    el("reasons").append(line);
+  }
+}
+
 function remember(values) {
   const row = document.createElement("tr");
   for (const value of values) {
@@ -164,6 +175,7 @@ el("score").addEventListener("submit", async event => {
   clearResult();
   assessment("", "Scoring", "Assessing payment…", "The first request may take a little longer.");
   el("raw").textContent = "Waiting for a response…";
+  waiting();
   try {
     const headers = {"content-type":"application/json"};
     const key = el("api-key").value.trim();
@@ -171,10 +183,12 @@ el("score").addEventListener("submit", async event => {
     headers["idempotency-key"] = "demo-" + body.transaction_id;
     const response = await sendOnce(headers, JSON.stringify(body));
     const data = await response.json().catch(() => null);
+    el("reasons").replaceChildren();
     el("raw").textContent = data ? JSON.stringify(data, null, 2) : "No JSON response.";
     if (response.ok) showScore(data, body, Math.round(performance.now() - start));
     else problem(response, data);
   } catch (error) {
+    el("reasons").replaceChildren();
     if (el("raw").textContent === "Waiting for a response…") el("raw").textContent = "No response received.";
     assessment("error", "Unavailable", error.name === "TimeoutError" ? "Request timed out" : "No usable score",
       "The payment may already be recorded. Check API readiness before submitting another payment.",
