@@ -122,9 +122,8 @@ def _term(field: str, value: object) -> str:
 
 def _position(cursor: str) -> str:
     milliseconds, _, sequence = cursor.partition("-")
-    return (
-        min(milliseconds.zfill(_MS), "9" * _MS, key=lambda v: (len(v), v))
-        + min(sequence.zfill(_SEQ), "9" * _SEQ, key=lambda v: (len(v), v))
+    return min(milliseconds.zfill(_MS), "9" * _MS, key=lambda v: (len(v), v)) + min(
+        sequence.zfill(_SEQ), "9" * _SEQ, key=lambda v: (len(v), v)
     )
 
 
@@ -175,7 +174,8 @@ class RedisScoreLog:
     def record(self, entry: Mapping[str, Any]) -> None:
         payload = json.dumps(entry, separators=(",", ":"), allow_nan=False, default=str)
         terms = " ".join(_term(f, entry[f]) for f in INDEXED if entry.get(f) is not None)
-        keep_from = str(self._now_ms() - self.retention_ms) if self.retention_ms else ""
+        cutoff = max(0, self._now_ms() - self.retention_ms)
+        keep_from = str(cutoff) if self.retention_ms else ""
         self._record(keys=self._keys, args=[payload, terms, self.maxlen, keep_from, _TRIM])
 
     @reachable

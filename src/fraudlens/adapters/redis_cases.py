@@ -128,9 +128,11 @@ class RedisCaseStore:
         return bool(total == sum(parts))
 
     def _reindex(self) -> None:
-        for ids in batched(self.client.zrange(self._index, 0, -1), 500):
+        everything = cast("list[str]", self.client.zrange(self._index, 0, -1))
+        for ids in batched(everything, 500):
             pipe = self.client.pipeline()
-            for case_id, raw in zip(ids, self.client.mget(map(self._case, ids)), strict=True):
+            raws = self.client.mget([self._case(i) for i in ids])
+            for case_id, raw in zip(ids, raws, strict=True):
                 if raw is None:
                     self._forget(pipe, case_id)
                 else:
