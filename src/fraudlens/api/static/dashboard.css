@@ -44,7 +44,7 @@ details[open] summary{margin-bottom:8px}
 .filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;align-items:start;margin-bottom:14px}
 .filters button{margin-top:23px}
 /* The lists scroll inside their panel, so loading one never moves what is below it. */
-.table{overflow:auto;max-height:345px}
+.table{overflow:auto;min-height:266px;max-height:345px}
 .table.fixed{height:345px}
 table{width:100%;border-collapse:collapse;font-size:14px}
 th,td{text-align:left;padding:8px;border-bottom:1px solid var(--edge);white-space:nowrap}
@@ -68,6 +68,7 @@ th{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.03
 .empty strong{display:block;color:var(--ink);font-size:15px}
 .empty .link{font-size:13px}
 td.empty{height:138px;text-align:left}
+#cases td.empty{height:230px}
 /* A wide table scrolls sideways on a phone; its message stays in view. */
 td.empty>div{position:sticky;left:0;width:min(100%,94vw - 50px);text-align:center}
 .saving{opacity:.6}
