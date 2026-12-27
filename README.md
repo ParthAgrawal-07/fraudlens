@@ -479,7 +479,7 @@ message the Standard Webhooks way, and anything unsigned, altered or older than 
 make webhook-secret                               # for the provider and for us
 export FRAUDLENS_WEBHOOK_SECRETS="whsec_..."
 id=msg_1; at=$(date +%s); body='{"type":"chargeback.resolved","data":{"transaction_id":1,"is_fraud":true,"labelled_at":"2026-12-27T09:00:00Z"}}'
-key=$(printf %s "${FRAUDLENS_WEBHOOK_SECRETS#whsec_}" | base64 -d | xxd -p -c 99)
+key=$(printf %s "${FRAUDLENS_WEBHOOK_SECRETS#whsec_}" | base64 -d | od -An -vtx1 | tr -d ' \n')
 sig=$(printf %s "$id.$at.$body" | openssl dgst -sha256 -mac HMAC -macopt hexkey:$key -binary | base64)
 curl -s localhost:8000/v1/webhooks/chargebacks -H 'content-type: application/json' \
   -H "webhook-id: $id" -H "webhook-timestamp: $at" -H "webhook-signature: v1,$sig" -d "$body"
