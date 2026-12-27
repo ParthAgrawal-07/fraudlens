@@ -106,6 +106,9 @@ class Settings(BaseSettings):
     # FL-83 (ADR-0029): how long the answer to a request with an Idempotency-Key is kept
     # for retries; 0 ignores the header.
     idempotency_ttl_seconds: int = Field(default=86_400, ge=0)
+    # FL-88: how long the dashboard's risk trends are kept in Redis before they are worked
+    # out again from the score log; 0 works them out every time.
+    trends_cache_seconds: int = Field(default=15, ge=0)
     # FL-76 (ADR-0027): reasons from the bundle's linear surrogate (fast, approximate) or
     # from occlusion on the served model itself (direct, one batched inference).
     explanations: Literal["surrogate", "direct"] = "surrogate"
