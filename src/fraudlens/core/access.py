@@ -140,6 +140,14 @@ class KeyRing:
     def __len__(self) -> int:
         return len(self.keys)
 
+    def get(self, key_id: str) -> ApiKey | None:
+        return self._by_id.get(key_id)
+
+    def principal(self, key_id: str) -> Principal | None:
+        """The principal of a configured key, for a session it opened (FL-94)."""
+        key = self.get(key_id)
+        return None if key is None else Principal(key.key_id, key.role, authenticated=True)
+
     def authenticate(self, presented: str) -> Principal | None:
         """The principal for ``presented``, or None when no configured key matches."""
         if not presented or len(presented) > 512:

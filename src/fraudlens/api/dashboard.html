@@ -16,9 +16,16 @@ __ASSETS__
 </header>
 <main class="wrap">
   <div id="key-field" class="panel" __KEY_HIDDEN__>
-    <label for="api-key">Analyst API key</label>
-    <input id="api-key" type="password" autocomplete="off" spellcheck="false" placeholder="flk_..." aria-describedby="key-note">
-    <p id="key-note" class="small">Needs the analyst or admin role. It stays in this tab only.</p>
+    <form id="sign-in">
+      <label for="api-key">Analyst API key</label>
+      <input id="api-key" type="password" autocomplete="off" spellcheck="false" placeholder="flk_..." aria-describedby="key-note">
+      <p id="key-note" class="small">Needs the analyst or admin role. It stays in this tab only.</p>
+      <div id="code-field" hidden>
+        <label for="code">Code from your authenticator app</label>
+        <div class="code" data-field><input id="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" placeholder="123456" data-format="Enter the 6 digits the app shows."><button type="submit">Sign in</button></div>
+      </div>
+    </form>
+    <div id="signed-in" class="line" hidden><p id="signed-in-as"></p><button type="button" id="sign-out" class="quiet">Sign out</button></div>
   </div>
   <section class="panel" aria-labelledby="trends-title">
     <div class="line">

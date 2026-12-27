@@ -39,14 +39,72 @@ function scoreLink() {
   return link;
 }
 
+// ---------------------------------------------------------------- signing in
+
+const KEY = "fraudlens-key";
+const SESSION = "fraudlens-session";
+/** A session opened with a key and a code (FL-94); the key itself is then not kept. */
+const session = () => JSON.parse(sessionStorage.getItem(SESSION) || "null");
+
 function headers() {
   const h = {"content-type": "application/json"};
   const key = el("api-key").value.trim();
-  if (key) { h.authorization = "Bearer " + key; sessionStorage.setItem("fraudlens-key", key); }
+  const token = session()?.token || key;
+  if (key) sessionStorage.setItem(KEY, key);
+  if (token) h.authorization = "Bearer " + token;
   return h;
 }
 
-const needsKey = () => !el("key-field").hidden && !el("api-key").value.trim();
+/** Nothing is asked before there is a key, and its code if it needs one. */
+const needsKey = () => !el("key-field").hidden && !session() &&
+  (!el("api-key").value.trim() || !el("code-field").hidden);
+
+function drawSignIn() {
+  const open = session();
+  el("sign-in").hidden = Boolean(open);
+  el("signed-in").hidden = !open;
+  if (open) el("signed-in-as").textContent = "Signed in with the key " + open.key_id + " (" + open.role + ").";
+}
+
+/** The key is right but needs a code, or the session it opened is over. */
+function askForCode(over) {
+  if (over) {
+    sessionStorage.removeItem(SESSION);
+    toast("Your session is over. Sign in again.", {id: "session"});
+  }
+  sessionStorage.removeItem(KEY);
+  drawSignIn();
+  el("code-field").hidden = over;
+  for (const list of [results, cases]) list.load();
+  loadTrends();
+  (over ? el("api-key") : el("code")).focus();
+}
+
+async function signIn() {
+  if (el("code-field").hidden) { refresh(); return; }
+  fieldError(el("code"), /^[0-9]{6}$/.test(el("code").value) ? "" : el("code").dataset.format);
+  if (el("code").hasAttribute("aria-invalid")) { el("code").focus(); return; }
+  const button = el("sign-in").querySelector("button");
+  button.disabled = true;
+  try {
+    const open = await api("/v1/sessions", {method: "POST", body: JSON.stringify({code: el("code").value})});
+    sessionStorage.setItem(SESSION, JSON.stringify(open));
+    sessionStorage.removeItem(KEY);
+    el("api-key").value = "";
+    el("code-field").hidden = true;
+    drawSignIn();
+    refresh();
+  } catch { /* said at the field or in a toast */ } finally {
+    el("code").value = "";
+    button.disabled = false;
+  }
+}
+
+async function signOut() {
+  await api("/v1/sessions", {method: "DELETE"}).catch(() => null);
+  sessionStorage.removeItem(SESSION);
+  location.reload();  // nothing of what was loaded stays on the page
+}
 
 function fail(reason) {
   toast(reason, {id: "error", error: true});
@@ -71,6 +129,15 @@ async function api(path, options = {}, newer = null) {
   const data = await response.json().catch(() => null);
   if (newer?.aborted) throw newer.reason;
   if (response.status === 401 || response.status === 403) {
+    const slug = (data?.type || "").split("/").pop();
+    if (slug === "second-factor-required" || slug === "session-over") {
+      if (!needsKey()) askForCode(slug === "session-over");
+      throw new Error(slug);
+    }
+    if (slug === "wrong-code") {
+      fieldError(el("code"), "This code is wrong or was already used. Enter the one the app shows now.");
+      throw new Error(slug);
+    }
     const right = response.status === 401 ? "This key is not valid." : "This key may not do that. Use an analyst or admin key.";
     if (!el("key-field").hidden) fieldError(el("api-key"), right);
     fail(right);
@@ -156,7 +223,9 @@ class List {
     const signal = newest(this.id);
     if (needsKey()) {
       this.reset();
-      this.say(message("Enter your API key", "The analyst or admin key goes in the field at the top."));
+      this.say(el("code-field").hidden
+        ? message("Enter your API key", "The analyst or admin key goes in the field at the top.")
+        : message("Enter your code", "This key also needs the code from your authenticator app."));
       return;
     }
     this.wait();
@@ -478,12 +547,17 @@ el("case-form").addEventListener("submit", e => { e.preventDefault(); save(); })
 for (const node of document.querySelectorAll("[data-resolve]")) {
   node.addEventListener("click", () => resolve(node.dataset.resolve));
 }
+setUpForm(el("sign-in"));
 setUpForm(el("search"));
 setUpForm(el("case-form"));
 el("case-form").addEventListener("input", () => fieldError(el("c-note"), ""));
-el("api-key").value = sessionStorage.getItem("fraudlens-key") || "";
+el("api-key").value = sessionStorage.getItem(KEY) || "";
 el("api-key").addEventListener("input", () => fieldError(el("api-key"), ""));
-el("api-key").addEventListener("change", () => refresh());
+el("api-key").addEventListener("change", () => { el("code-field").hidden = true; refresh(); });
+el("code").addEventListener("input", () => fieldError(el("code"), ""));
+el("sign-in").addEventListener("submit", e => { e.preventDefault(); signIn(); });
+el("sign-out").addEventListener("click", signOut);
+drawSignIn();
 
 function refresh() {
   loadTrends();

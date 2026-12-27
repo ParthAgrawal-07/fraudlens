@@ -4,6 +4,9 @@
 A key comes as ``Authorization: Bearer <key>`` or ``X-API-Key: <key>``. Failures are RFC
 9457 problems: 401 without a valid key, 403 when the key's role lacks the permission, 429
 when its rate limit or the client's failed-key limit is spent.
+
+A key with a second factor (FL-94, ADR-0034) opens no route by itself: it is traded, with a
+one-time code, for a session token that is sent the same way.
 """
 
 from __future__ import annotations
@@ -22,6 +25,7 @@ from fraudlens.core.access import (
     Principal,
 )
 from fraudlens.core.ratelimit import Limiters, TokenBucketLimiter
+from fraudlens.core.twostep import SESSION_PREFIX, TwoStep
 
 log = logging.getLogger("fraudlens.api.security")
 
@@ -72,10 +76,16 @@ def local_limiters(policy: AccessPolicy) -> Limiters:
 
 class Guard:
     """The access checks one app applies. ``limiters`` (FL-90) counts for all instances;
-    None counts in this process."""
+    None counts in this process. ``two_step`` (FL-94) holds the keys with a second factor."""
 
-    def __init__(self, policy: AccessPolicy, limiters: Limiters | None = None) -> None:
+    def __init__(
+        self,
+        policy: AccessPolicy,
+        limiters: Limiters | None = None,
+        two_step: TwoStep | None = None,
+    ) -> None:
         self.policy = policy
+        self.two_step = two_step
         chosen = limiters or local_limiters(policy)
         self.limiter = chosen.requests
         self.failures = chosen.failures
@@ -122,11 +132,73 @@ class Guard:
             return lambda: ANONYMOUS
         return self.require(Permission.METRICS)
 
+    def first_step(self) -> Callable[..., Principal]:
+        """A dependency for opening a session: the key alone, before its code."""
+
+        def check(
+            request: Request,
+            bearer: HTTPAuthorizationCredentials | None = Depends(_bearer),  # noqa: B008
+            api_key: str | None = Depends(_header),
+        ) -> Principal:
+            principal = self._authenticate(request, bearer, api_key, opening=True)
+            self._spend(f"key:{principal.key_id}")
+            return principal
+
+        return check
+
+    def open_session(self, request: Request, principal: Principal, code: str) -> tuple[str, int]:
+        """A session's token and its length in seconds; 401 when the code is not right."""
+        if self.two_step is None or not self.two_step.covers(principal):
+            raise AccessDeniedError(
+                409,
+                "no-second-factor",
+                "No second factor",
+                f"The key {principal.key_id!r} has no second factor: use it directly.",
+            )
+        # Per key as well as per address: a code has a million values, and someone who has
+        # the key could try them from many addresses.
+        address, attempts = self.client(request), f"code:{principal.key_id}"
+        if self.failures.blocked(attempts):
+            raise _too_many("too-many-codes", 60.0, "Too many wrong codes for this key; wait.")
+        token = self.two_step.open(principal, code)
+        if token is None:
+            self.failures.hit(attempts)
+            self.failures.hit(address)
+            raise AccessDeniedError(
+                401,
+                "wrong-code",
+                "Unauthorized",
+                "The code is wrong or was already used. Enter the one the app shows now.",
+                audited=True,
+                actor=principal.key_id,
+                client=address,
+            )
+        return token, self.two_step.ttl_s
+
+    def close_session(self, request: Request) -> None:
+        scheme, _, token = request.headers.get("authorization", "").partition(" ")
+        if self.two_step and scheme.lower() == "bearer" and token.startswith(SESSION_PREFIX):
+            self.two_step.close(token)
+
+    def _resume(self, token: str) -> Principal:
+        principal = self.two_step.resume(token) if self.two_step else None
+        if principal is None:
+            raise AccessDeniedError(
+                401,
+                "session-over",
+                "Unauthorized",
+                "The session is over. Sign in again with the key and a new code.",
+                {"WWW-Authenticate": 'Bearer realm="fraudlens", error="invalid_token"'},
+            )
+        return principal
+
     def _authenticate(
         self,
         request: Request,
         bearer: HTTPAuthorizationCredentials | None,
         api_key: str | None,
+        *,
+        opening: bool = False,
     ) -> Principal:
         if not self.policy.required:
             return ANONYMOUS
@@ -145,6 +217,8 @@ class Guard:
                 "Send an API key as 'Authorization: Bearer <key>' or 'X-API-Key'.",
                 {"WWW-Authenticate": 'Bearer realm="fraudlens"'},
             )
+        if presented.startswith(SESSION_PREFIX) and not opening:
+            return self._resume(presented)
         principal = self.policy.keyring.authenticate(presented)
         if principal is None:
             self.failures.hit(address)
@@ -157,6 +231,14 @@ class Guard:
                 {"WWW-Authenticate": 'Bearer realm="fraudlens", error="invalid_token"'},
                 audited=True,
                 client=address,
+            )
+        if not opening and self.two_step and self.two_step.covers(principal):
+            raise AccessDeniedError(
+                401,
+                "second-factor-required",
+                "Unauthorized",
+                "This key also needs a one-time code: open a session with POST /v1/sessions.",
+                {"WWW-Authenticate": 'Bearer realm="fraudlens", error="insufficient_scope"'},
             )
         return principal
 

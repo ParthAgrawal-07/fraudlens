@@ -69,6 +69,9 @@ follow [Semantic Versioning](https://semver.org/). Each story is a GitHub issue 
   errors under the field, for the API's refusals too; and undo for closing a case (which
   records a label for good, so it waits six seconds first), clearing filters and resetting
   the form (FL-93).
+- A second factor for the keys people use: with `FRAUDLENS_TOTP_SECRETS` a key opens the
+  dashboard only together with a code from an authenticator app, as a session that ends after
+  8 hours or on sign-out (FL-94, ADR-0034).
 
 ### Delivery
 - Continuous deployment: when CI passes on a push to `main`, `deploy.yml` builds the API

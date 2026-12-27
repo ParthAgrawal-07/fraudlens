@@ -1,13 +1,14 @@
 """Configuration from the environment (prefix ``FRAUDLENS_``) or a local ``.env`` file.
 
-Secrets are never fields here. The Kaggle client reads its own credentials from
-``~/.kaggle/kaggle.json`` or ``KAGGLE_USERNAME``/``KAGGLE_KEY``; FraudLens never sees them.
+The few secrets among the fields are ``SecretStr``, which prints as asterisks. The Kaggle
+client reads its own credentials from ``~/.kaggle/kaggle.json`` or
+``KAGGLE_USERNAME``/``KAGGLE_KEY``; FraudLens never sees them.
 """
 
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
-from pydantic import Field, field_validator
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 #: FL-24: serving optimizations ``FRAUDLENS_OPTIMIZATIONS`` can switch on, by name. Each
@@ -78,6 +79,11 @@ class Settings(BaseSettings):
     # auth_required off every caller is anonymous, as in local development.
     auth_required: bool = False
     api_keys: str = ""
+    # FL-94 (ADR-0034): id:secret entries for keys that also need a one-time code from an
+    # authenticator app; `make second-factor` prints one. Such a key opens a session of
+    # session_hours at /v1/sessions and nothing else.
+    totp_secrets: SecretStr = SecretStr("")
+    session_hours: float = Field(default=8.0, gt=0, le=168)
     rate_limit_per_minute: float = Field(default=600.0, ge=0)  # per key or address; 0 = off
     rate_limit_burst: int = Field(default=60, ge=1)
     auth_failures_per_minute: float = Field(default=20.0, gt=0)

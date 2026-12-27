@@ -21,6 +21,7 @@ from fraudlens.adapters.redis_features import RedisOnlineFeatureEngine
 from fraudlens.adapters.redis_idempotency import RedisIdempotencyStore
 from fraudlens.adapters.redis_ratelimit import RedisTokenBucketLimiter
 from fraudlens.adapters.redis_score_log import RedisScoreLog
+from fraudlens.adapters.redis_sessions import RedisSessionStore
 from fraudlens.adapters.system_clock import SystemClock
 from fraudlens.config import Settings
 from fraudlens.core.access import FAILURE_BURST, AccessPolicy, KeyRing
@@ -39,6 +40,7 @@ from fraudlens.core.ratelimit import (
 )
 from fraudlens.core.scoring import ScoringService
 from fraudlens.core.serving import ServingBundle
+from fraudlens.core.twostep import TwoStep, parse_secrets
 from fraudlens.core.versioning import file_sha256
 
 if TYPE_CHECKING:
@@ -357,9 +359,11 @@ def build_app(settings: Settings | None = None) -> FastAPI:
     # stops scoring.
     records = build_breaker(resolved, "cases and audit")
     redis = build_redis(resolved)
+    access = build_access_policy(resolved)
     return create_app(
         lambda: start_scoring_service(resolved, redis),
-        access=build_access_policy(resolved),
+        access=access,
+        two_step=build_two_step(resolved, access, redis),
         max_body_bytes=resolved.max_body_bytes,
         audit=build_audit_log(resolved, records, redis),
         cases=build_case_store(resolved, records, redis),
@@ -391,6 +395,27 @@ def build_access_policy(settings: Settings) -> AccessPolicy:
         client_ip_header=settings.client_ip_header,
         trusted_proxy_hops=settings.trusted_proxy_hops,
         public_metrics=settings.public_metrics,
+    )
+
+
+def build_two_step(
+    settings: Settings, access: AccessPolicy, client: Redis | None = None
+) -> TwoStep | None:
+    """FL-94: the keys that need a one-time code, or None when there are none."""
+    codes = parse_secrets(settings.totp_secrets.get_secret_value())
+    if not codes:
+        return None
+    if not access.required:
+        log.warning("a second factor is configured but FRAUDLENS_AUTH_REQUIRED is off")
+    return TwoStep(
+        access.keyring,
+        codes,
+        RedisSessionStore(
+            client or build_redis(settings),
+            settings.redis_prefix,
+            breaker=build_breaker(settings, "sessions"),
+        ),
+        ttl_s=int(settings.session_hours * 3600),
     )
 
 

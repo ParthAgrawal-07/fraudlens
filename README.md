@@ -200,6 +200,7 @@ the real-data numbers are still to be filled.
 | [0031](docs/adr/0031-redis-backups.md) | Daily Redis snapshots, restored in CI |
 | [0032](docs/adr/0032-several-instances-behind-a-load-balancer.md) | Several API instances behind a load balancer |
 | [0033](docs/adr/0033-page-files-and-cdn.md) | Page files with content hashes, and a free CDN |
+| [0034](docs/adr/0034-second-factor-for-people.md) | A second factor for the keys people use |
 
 ## Testing strategy
 
@@ -453,6 +454,18 @@ minute with bursts of 60 (`FRAUDLENS_RATE_LIMIT_PER_MINUTE`, `FRAUDLENS_RATE_LIM
 0 turns the limit off), then gets 429 with `Retry-After`. The limits are counted in Redis for
 all instances together. Repeated invalid keys from one
 address also get 429. Bodies over 64 KiB get 413.
+
+A key that a person uses can also need a one-time code from an authenticator app
+([ADR 0034](docs/adr/0034-second-factor-for-people.md)). The key alone then opens nothing; with
+a code it opens an 8-hour session (`FRAUDLENS_SESSION_HOURS`). The dashboard asks for the code by
+itself, and has a button to sign out.
+
+```bash
+make second-factor KEY_ID=alice   # prints the secret for the app and its entry
+export FRAUDLENS_TOTP_SECRETS="alice:<secret>"   # a secret: set it where the keys are set
+curl -s localhost:8000/v1/sessions -H "authorization: Bearer $KEY" \
+  -H 'content-type: application/json' -d '{"code": "123456"}'   # -> {"token": "fls_...", ...}
+```
 
 ### Analyst dashboard
 

@@ -24,10 +24,12 @@ from fraudlens.adapters.redis_audit_log import RedisAuditLog
 from fraudlens.adapters.redis_cases import RedisCaseStore
 from fraudlens.adapters.redis_idempotency import RedisIdempotencyStore
 from fraudlens.adapters.redis_score_log import RedisScoreLog
+from fraudlens.adapters.redis_sessions import RedisSessionStore
 from fraudlens.api.app import create_app
 from fraudlens.api.assets import ASSETS
 from fraudlens.core.access import AccessPolicy, KeyRing, generate_key, hash_key
 from fraudlens.core.scoring import ScoringService
+from fraudlens.core.twostep import TwoStep, code_at, new_secret
 from tests.serving.conftest import ServiceFactory
 
 pytestmark = pytest.mark.browser
@@ -593,4 +595,55 @@ def test_a_reset_and_cleared_filters_can_be_undone(browser: Any, open_url: str) 
     page.get_by_role("button", name="Undo").click()
     sync_api.expect(page.locator("#f-user")).to_have_value("nobody")
     sync_api.expect(page.locator("#results")).to_contain_text("No match")
+    page.close()
+
+
+# ---------------------------------------------------------------- FL-94: second factor
+
+
+@pytest.fixture
+def two_step_url(make_service: ServiceFactory) -> Iterator[tuple[str, str]]:
+    redis = fakeredis.FakeRedis(decode_responses=True)
+    policy = AccessPolicy(required=True, keyring=KeyRing.parse(SPEC))
+    secret = new_secret()
+    two_step = TwoStep(policy.keyring, {"ops": secret}, RedisSessionStore(redis, "t"))
+    app = create_app(
+        _factory(make_service),
+        access=policy,
+        cases=RedisCaseStore(redis, "t"),
+        two_step=two_step,
+    )
+    for url in _serve(app):
+        yield url, secret
+
+
+def test_signing_in_with_a_key_and_a_code(browser: Any, two_step_url: tuple[str, str]) -> None:
+    url, secret = two_step_url
+    page = browser.new_page()
+    page.goto(url + "/dashboard")
+    sync_api.expect(page.locator("#code")).to_be_hidden()
+    page.fill("#api-key", KEY)
+    page.locator("#api-key").blur()
+    sync_api.expect(page.locator("#code")).to_be_focused()
+    sync_api.expect(page.locator("#cases")).to_contain_text("Enter your code")
+    page.fill("#code", "12")
+    page.get_by_role("button", name="Sign in").click()
+    sync_api.expect(page.locator("#code-error")).to_contain_text("6 digits")
+    page.fill("#code", "000000")
+    page.get_by_role("button", name="Sign in").click()
+    sync_api.expect(page.locator("#code-error")).to_contain_text("wrong")
+    page.fill("#code", code_at(secret, int(time.time() // 30)))
+    page.keyboard.press("Enter")
+    sync_api.expect(page.locator("#signed-in-as")).to_contain_text("ops (admin)")
+    sync_api.expect(page.locator("#cases")).to_contain_text("No open cases")
+    kept = page.evaluate("JSON.stringify(sessionStorage)")
+    assert KEY not in kept
+
+    page.goto(url + "/")  # the session also scores, in this tab
+    page.click("#submit")
+    sync_api.expect(page.locator("#risk")).to_have_text(re.compile(r"%$"))
+    page.goto(url + "/dashboard")
+    page.get_by_role("button", name="Sign out").click()
+    sync_api.expect(page.locator("#cases")).to_contain_text("Enter your API key")
+    assert "fls_" not in page.evaluate("JSON.stringify(sessionStorage)")
     page.close()

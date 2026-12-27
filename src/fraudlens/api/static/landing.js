@@ -143,7 +143,9 @@ function problem(response, data) {
     if (input) fieldError(el(input), error.msg + ".");
   }
   if (response.status === 401 && !el("key-field").hidden) {
-    fieldError(el("api-key"), el("api-key").value.trim() ? "This key is not valid." : el("api-key").dataset.missing);
+    const words = {"second-factor-required": "This key also needs a code. Sign in on the dashboard in this tab, then leave this empty.",
+      "session-over": "Your session is over. Sign in on the dashboard again."}[(data?.type || "").split("/").pop()];
+    fieldError(el("api-key"), words || (el("api-key").value.trim() ? "This key is not valid." : el("api-key").dataset.missing));
   }
   if (response.status === 403) fieldError(el("api-key"), "This key may not score payments. Use a scorer or admin key.");
   const explanation = issue?.msg ? issue.loc.slice(1).join(" ") + " " + issue.msg : data?.detail;
@@ -201,7 +203,10 @@ el("score").addEventListener("submit", async event => {
   try {
     const headers = {"content-type":"application/json"};
     const key = el("api-key").value.trim();
-    if (key) { headers.authorization = "Bearer " + key; sessionStorage.setItem("fraudlens-key", key); }
+    // Without a key here, a session opened on the dashboard in this tab will do (FL-94).
+    const token = key || JSON.parse(sessionStorage.getItem("fraudlens-session") || "null")?.token;
+    if (key) sessionStorage.setItem("fraudlens-key", key);
+    if (token) headers.authorization = "Bearer " + token;
     headers["idempotency-key"] = "demo-" + body.transaction_id;
     const response = await sendOnce(headers, JSON.stringify(body));
     const data = await response.json().catch(() => null);

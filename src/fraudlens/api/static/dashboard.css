@@ -30,6 +30,10 @@ button.danger{background:#c8423a}
 button.link{background:none;color:var(--link);padding:4px}
 button:disabled{opacity:.6;cursor:wait}
 :focus-visible{outline:3px solid #818cf8;outline-offset:2px}
+.code{display:flex;gap:10px;align-items:start}
+.code input{width:9em;font-size:18px;letter-spacing:.2em;font-variant-numeric:tabular-nums}
+.code button{margin-top:4px;min-height:45px}
+#code-field{margin-top:12px}
 .filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;align-items:start;margin-bottom:14px}
 .filters button{margin-top:23px}
 /* The lists scroll inside their panel, so loading one never moves what is below it. */

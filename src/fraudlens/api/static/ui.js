@@ -141,6 +141,7 @@ function explain(input) {
   if (state.rangeUnderflow) return "Enter " + input.min + " or more.";
   if (state.rangeOverflow) return "Enter " + input.max + " or less.";
   if (state.stepMismatch) return input.dataset.step || "Enter a whole number.";
+  if (state.patternMismatch && input.dataset.format) return input.dataset.format;
   return input.validationMessage;
 }
 
