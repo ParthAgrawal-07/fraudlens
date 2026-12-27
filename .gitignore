@@ -236,3 +236,6 @@ mlartifacts/
 build/
 .hypothesis/
 node_modules/
+
+# Redis snapshots (FL-87): they hold customers' history
+/backups/

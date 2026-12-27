@@ -13,7 +13,7 @@ DATA_DIR ?= $(or $(FRAUDLENS_DATA_DIR),data)
 FIXTURE_DATA_DIR ?= build/fixture-data
 export FRAUDLENS_DATA_DIR := $(DATA_DIR)
 
-.PHONY: help api-key student-sweep eval-fresh test-browser install fmt lint typecheck arch test test-slow check docs-check data data-fixture splits eda eval-dummy features sequences train-lr train-transformer train-gru train-lgbm compare ensemble ensemble-check student skew bundle serve image load-test alerts-check replay drift retrain ab-analysis promote fixture-model release-bundle probe monitoring shap-report mlflow-ui clean bench-compare bench-models profile optimize-onnx bench-features bench-epoch
+.PHONY: help api-key student-sweep eval-fresh test-browser install fmt lint typecheck arch test test-slow check docs-check data data-fixture splits eda eval-dummy features sequences train-lr train-transformer train-gru train-lgbm compare ensemble ensemble-check student skew bundle serve image load-test alerts-check backup restore backup-check replay drift retrain ab-analysis promote fixture-model release-bundle probe monitoring shap-report mlflow-ui clean bench-compare bench-models profile optimize-onnx bench-features bench-epoch
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-14s %s\n", $$1, $$2}'
@@ -234,6 +234,16 @@ promote: ## Make the MLflow candidate the champion and rebuild bundle/ from it (
 
 monitoring: ## API + Redis + Prometheus (localhost:9090) + Grafana (localhost:3000, dashboard "FraudLens") + Jaeger traces (localhost:16686)
 	FRAUDLENS_OTLP_ENDPOINT=http://jaeger:4318/v1/traces docker compose --profile monitoring up --build -d
+
+backup: ## Take a Redis snapshot now, on top of the daily one -> backups/fraudlens-<time>.rdb (needs docker compose up)
+	docker compose exec -T backup sh /backup_redis.sh "$$(date -u +%Y%m%dT%H%M%SZ)"
+
+restore: ## Put a snapshot back: make restore BACKUP=backups/fraudlens-fri.rdb (stops the API; the earlier data is kept aside)
+	@test -n "$(BACKUP)" || { echo "set BACKUP=backups/fraudlens-....rdb"; exit 2; }
+	scripts/backup/restore_redis.sh "$(BACKUP)"
+
+backup-check: ## Prove that a backup restores, in throwaway Compose projects (needs Docker)
+	scripts/backup/check_round_trip.sh
 
 PROMETHEUS_IMAGE ?= prom/prometheus:v3.1.0
 alerts-check: ## Check the alert rules and run their unit tests with promtool (needs Docker)
