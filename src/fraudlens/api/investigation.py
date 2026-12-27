@@ -7,7 +7,7 @@ a case as fraud or legitimate records the transaction's label, so it also needs 
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Annotated, Any, Literal
@@ -24,13 +24,14 @@ from fraudlens.core.cases import (
     CaseStore,
     Filters,
     Resolution,
+    index_lookup,
     matches,
     open_case,
     trends,
     update_case,
 )
 from fraudlens.core.features import UnknownTransactionError
-from fraudlens.core.paging import read_page
+from fraudlens.core.paging import Read, read_page
 from fraudlens.core.ports import Cache, ScoreLog
 from fraudlens.core.scoring import ScoringService
 
@@ -88,6 +89,20 @@ def _score_log(service: ScoringService) -> ScoreLog:
     return service.score_log
 
 
+def _reader(score_log: ScoreLog, filters: Filters) -> Read:
+    """FL-91: read through the index when it can answer, else the whole log."""
+    lookup = index_lookup(filters)
+    if lookup is None:
+        return score_log.before
+    field, value = lookup
+
+    def read(count: int, cursor: str | None) -> Sequence[tuple[str, Mapping[str, Any]]]:
+        rows = score_log.matching(field, value, count, cursor)
+        return score_log.before(count, cursor) if rows is None else rows
+
+    return read
+
+
 @dataclass(frozen=True, slots=True)
 class TrendsCache:
     """FL-88: trends read up to 50,000 entries, so the same view is worked out at most once
@@ -143,7 +158,7 @@ def add_investigation_routes(
         ``next_cursor`` to search further back with (FL-88)."""
         filters = Filters(transaction_id, user_key, device_key, decision, min_probability, since)
         page = read_page(
-            _score_log(_service(request)).before,
+            _reader(_score_log(_service(request)), filters),
             lambda entry: matches(entry, filters),
             limit=limit,
             scan=scan,
@@ -195,7 +210,7 @@ def add_investigation_routes(
             wanted = Filters(transaction_id=body.transaction_id)
             found = (
                 read_page(
-                    service.score_log.before,
+                    _reader(service.score_log, wanted),
                     lambda entry: matches(entry, wanted),
                     limit=1,
                     scan=MAX_SCAN,

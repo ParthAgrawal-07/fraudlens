@@ -218,10 +218,9 @@ const results = new List("results", 8, {
       return message("No payments scored yet", "Each scored payment is listed here.", scoreLink());
     }
     const clear = button("Clear the filters", () => { el("search").reset(); results.load(); });
-    const looked = "Looked at the " + plural(list.scanned, "newest score") + ".";
     return list.cursor
-      ? message("No match so far", looked + " Show older looks further back.", clear)
-      : message("No match", looked, clear);
+      ? message("No match so far", "Looked at the " + plural(list.scanned, "newest score") + ". Show older looks further back.", clear)
+      : message("No match", "Looked through every score kept.", clear);
   }
 });
 

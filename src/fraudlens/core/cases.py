@@ -217,6 +217,18 @@ def matches(entry: Mapping[str, Any], filters: Filters) -> bool:
     )
 
 
+def index_lookup(filters: Filters) -> tuple[str, object] | None:
+    """FL-91: the filter the score log's index answers best, or None to read the log. One
+    transaction beats one device, which is usually rarer than one user."""
+    if filters.transaction_id is not None:
+        return "transaction_id", filters.transaction_id
+    if filters.device_key:
+        return "device_key", filters.device_key
+    if filters.user_key:
+        return "user_key", filters.user_key
+    return None
+
+
 def search(entries: Sequence[Mapping[str, Any]], filters: Filters) -> list[Mapping[str, Any]]:
     """Matching score-log entries, newest first."""
     return list(islice((e for e in reversed(entries) if matches(e, filters)), filters.limit))

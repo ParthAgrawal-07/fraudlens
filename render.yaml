@@ -46,6 +46,10 @@ services:
       # forge. Used once FRAUDLENS_TRUST_PROXY_HEADERS=true is set in the dashboard.
       - key: FRAUDLENS_CLIENT_IP_HEADER
         value: cf-connecting-ip
+      # FL-91: one instance with a fraction of a CPU has no use for more, and during a deploy
+      # two of them share the free Key Value.
+      - key: FRAUDLENS_REDIS_MAX_CONNECTIONS
+        value: "16"
       - key: FRAUDLENS_LOG_LEVEL
         value: INFO
       # One ONNX Runtime thread: the free instance has a fraction of one CPU.
