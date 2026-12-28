@@ -100,3 +100,22 @@ tests:
           - exp_labels: {severity: warning}
             exp_annotations:
               summary: "the API has been refusing requests for 5 minutes because it is full"
+
+  # FL-101: one record that could not be stored is enough, and it clears by itself.
+  - interval: 1m
+    input_series:
+      - series: 'fraudlens_dead_letters_total{kind="audit"}'
+        values: 0x4 1x40
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: FraudLensDeadLetter
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: FraudLensDeadLetter
+        exp_alerts:
+          - exp_labels: {severity: warning, kind: audit}
+            exp_annotations:
+              summary: "audit record not stored; see /v1/dead-letters"
+      - eval_time: 25m
+        alertname: FraudLensDeadLetter
+        exp_alerts: []

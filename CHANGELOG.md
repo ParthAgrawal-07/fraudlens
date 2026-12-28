@@ -92,6 +92,9 @@ follow [Semantic Versioning](https://semver.org/). Each story is a GitHub issue 
 - A cap on the requests one instance works on at a time (`FRAUDLENS_MAX_CONCURRENT_REQUESTS`,
   100). More get 503 `overloaded` with `Retry-After` at once, where they used to wait for the
   timeout, and an alert says when that goes on (FL-100, ADR-0040).
+- Score-log and audit records wait for Redis instead of being lost in a short outage. One that
+  Redis refuses is set aside: `GET /v1/dead-letters` shows it, `POST /v1/dead-letters/replay`
+  sends it again, and an alert says so (FL-101, ADR-0041).
 
 ### Delivery
 - Continuous deployment: when CI passes on a push to `main`, `deploy.yml` builds the API

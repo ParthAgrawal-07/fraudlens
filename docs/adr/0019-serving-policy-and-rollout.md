@@ -91,3 +91,6 @@ identical late-validation rows, batches of 1 and 16, and a temporary int8 copy f
 MatMul and Gemm weights. It times local data preparation and inference. Measure
 end-to-end latency separately with `scripts/load_test.py --enforce`, which checks
 failures, achieved throughput and p99.
+
+Update (FL-101): an entry whose write fails is now tried again, and set aside if Redis refuses it;
+see [ADR 0041](0041-dead-letters.md). The counter counts only what is lost.

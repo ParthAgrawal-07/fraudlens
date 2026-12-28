@@ -207,6 +207,7 @@ the real-data numbers are still to be filled.
 | [0038](docs/adr/0038-dependency-updates.md) | Dependency updates every month, known vulnerabilities every week |
 | [0039](docs/adr/0039-content-security-policy.md) | A security policy for every page, and HTTPS only |
 | [0040](docs/adr/0040-request-cap.md) | A cap on requests worked on at a time |
+| [0041](docs/adr/0041-dead-letters.md) | Log records are tried again, and set aside when refused |
 
 ## Testing strategy
 
@@ -517,6 +518,14 @@ once, with its traceback, the request id and the build
 ([ADR 0036](docs/adr/0036-error-tracking.md)). An admin sees them at the bottom of `/dashboard`
 or with `GET /v1/errors`, and marks them as fixed there. `fraudlens_errors_total` counts them for
 the `FraudLensUnexpectedError` alert.
+
+### Records that could not be stored
+
+The score log and the audit trail are written beside the request. While Redis is away their
+records wait and are tried again; one that Redis refuses is set aside for 30 days
+([ADR 0041](docs/adr/0041-dead-letters.md)). An admin sees those with `GET /v1/dead-letters` and
+sends them again with `POST /v1/dead-letters/replay`. The `FraudLensDeadLetter` alert says when
+there is a new one.
 
 ### Feature flags
 

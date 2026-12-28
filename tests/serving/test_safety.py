@@ -12,7 +12,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from fraudlens.api.app import create_app
-from fraudlens.api.score_buffer import ScoreBuffer
+from fraudlens.api.outbox import ScoreBuffer
 from fraudlens.bootstrap import build_candidate
 from fraudlens.config import Settings
 from fraudlens.core.batching import BatchTimeoutError, MicroBatcher

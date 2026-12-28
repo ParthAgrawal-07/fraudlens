@@ -86,7 +86,7 @@ class ApiMetrics:
         )
         self.audit_failures = Counter(
             "fraudlens_audit_failures",
-            "Audit entries that could not be stored.",
+            "Audit entries that could not be stored at the first try.",
             registry=self.registry,
         )
         self.errors = Counter(
@@ -97,6 +97,19 @@ class ApiMetrics:
         )
         for kind in ("server", "browser"):
             self.errors.labels(kind)  # shown as 0, so the first error is an increase
+        self.audit_lost = Counter(
+            "fraudlens_audit_lost",
+            "Audit entries given up: not stored, not with the dead letters (FL-101).",
+            registry=self.registry,
+        )
+        self.dead_letters = Counter(
+            "fraudlens_dead_letters",
+            "Records set aside because their store refused them (FL-101).",
+            ["kind"],
+            registry=self.registry,
+        )
+        for kind in ("score", "audit"):
+            self.dead_letters.labels(kind)
         self.overloaded = Counter(
             "fraudlens_overloaded",
             "Requests refused because too many were being worked on (FL-100).",
