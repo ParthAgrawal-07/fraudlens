@@ -396,6 +396,7 @@ def build_app(settings: Settings | None = None) -> FastAPI:
         flags=flags,
         webhooks=WebhookVerifier.parse(resolved.webhook_secrets.get_secret_value()),
         max_body_bytes=resolved.max_body_bytes,
+        max_requests=resolved.max_concurrent_requests,
         audit=build_audit_log(resolved, records, redis),
         cases=build_case_store(resolved, records, redis),
         build=resolved.build_sha or None,

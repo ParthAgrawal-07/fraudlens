@@ -206,6 +206,7 @@ the real-data numbers are still to be filled.
 | [0037](docs/adr/0037-feature-flags.md) | Feature flags an admin can turn while the API runs |
 | [0038](docs/adr/0038-dependency-updates.md) | Dependency updates every month, known vulnerabilities every week |
 | [0039](docs/adr/0039-content-security-policy.md) | A security policy for every page, and HTTPS only |
+| [0040](docs/adr/0040-request-cap.md) | A cap on requests worked on at a time |
 
 ## Testing strategy
 
@@ -390,6 +391,9 @@ an `Idempotency-Key` header (any unique value per operation) with `POST /v1/scor
 with `Idempotency-Replayed: true` ([ADR 0029](docs/adr/0029-idempotency-keys.md)).
 A request that has not answered after 15 seconds gets 504 `request-timeout`; its work may
 still finish, so retry it with the same key.
+One instance works on at most 100 requests at a time (`FRAUDLENS_MAX_CONCURRENT_REQUESTS`,
+[ADR 0040](docs/adr/0040-request-cap.md)); the next one gets 503 `overloaded` at once. Nothing was
+done for it, so send it again after `Retry-After`.
 
 ```bash
 make bundle                      # student, encoders and reason surrogate -> bundle/

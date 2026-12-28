@@ -37,6 +37,7 @@ from fraudlens.api.landing import landing_page
 from fraudlens.api.metrics import ApiMetrics
 from fraudlens.api.middleware import (
     BodyLimitMiddleware,
+    RequestCapMiddleware,
     RequestContextMiddleware,
     RequestTimeoutMiddleware,
 )
@@ -91,6 +92,8 @@ ServiceFactory = Callable[[], ScoringService]
 MAX_BODY_BYTES = 64 * 1024
 #: FL-88: the most audit entries one page looks at when it filters by action.
 AUDIT_SCAN = 10_000
+#: FL-100: the most requests worked on at a time: 40 on a thread, the others waiting for one.
+MAX_REQUESTS = 100
 
 
 @dataclass(frozen=True, slots=True)
@@ -149,6 +152,7 @@ def create_app(
     title: str = "FraudLens",
     access: AccessPolicy | None = None,
     max_body_bytes: int = MAX_BODY_BYTES,
+    max_requests: int = MAX_REQUESTS,
     audit: AuditLog | None = None,
     cases: CaseStore | None = None,
     build: str | None = None,
@@ -174,7 +178,8 @@ def create_app(
     ``two_step`` (FL-94) makes some keys need a one-time code. ``webhooks`` (FL-95)
     checks the signature of chargeback webhooks; None turns them off. ``errors`` (FL-96)
     keeps unexpected errors; without it they are only logged and counted. ``flags`` (FL-97)
-    are the switches an admin can turn, the same object the scoring service reads."""
+    are the switches an admin can turn, the same object the scoring service reads.
+    ``max_requests`` (FL-100) is the most requests worked on at a time; 0 sets no limit."""
     switches = flags or FeatureFlags(catalogue(webhooks=webhooks is not None))
     metrics = ApiMetrics()
     collector = ErrorCollector(errors, metrics, build or "")
@@ -223,6 +228,10 @@ def create_app(
     app.state.guard = guard
     app.state.audit_record = audit_record
     app.add_middleware(CompressionMiddleware)
+    if max_requests:
+        app.add_middleware(
+            RequestCapMiddleware, limit=max_requests, on_refusal=metrics.overloaded.inc
+        )
     app.add_middleware(BodyLimitMiddleware, max_bytes=max_body_bytes, timeout_s=timeouts.body)
     app.add_middleware(RequestTimeoutMiddleware, seconds=timeouts.request)
     app.add_middleware(RequestContextMiddleware, metrics=metrics, tracer=tracer)

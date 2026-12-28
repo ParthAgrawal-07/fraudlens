@@ -84,3 +84,19 @@ tests:
       - eval_time: 25m
         alertname: FraudLensUnexpectedError
         exp_alerts: []
+
+  # FL-100: a short burst of refusals is what the cap is for; ten minutes of them is not.
+  - interval: 1m
+    input_series:
+      - series: 'fraudlens_overloaded_total'
+        values: 0x4 5x20 5+10x20
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: FraudLensOverloaded
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: FraudLensOverloaded
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: "the API has been refusing requests for 5 minutes because it is full"

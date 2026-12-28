@@ -13,6 +13,7 @@ import logging
 import re
 import time
 import uuid
+from collections.abc import Callable
 from typing import Any
 
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
@@ -39,7 +40,8 @@ SECURITY_HEADERS: list[tuple[bytes, bytes]] = [
 ]
 _POLICY = POLICY.lower().encode()
 
-#: FL-86: probes and scrapes are not traced; they would drown the requests that matter.
+#: FL-86: probes and scrapes are not traced; they would drown the requests that matter. FL-100:
+#: and never refused, or a busy instance would look like a dead one.
 UNTRACED = frozenset({"/health", "/ready", "/metrics"})
 
 log = logging.getLogger("fraudlens.api.access")
@@ -306,6 +308,43 @@ class BodyLimitMiddleware:
         detail = f"The body must be at most {self.max_bytes} bytes."
         refusal = _scoped_problem(scope, "payload-too-large", "Payload Too Large", detail)
         await _send_problem(send, 413, refusal, [(b"connection", b"close")])
+
+
+class RequestCapMiddleware:
+    """FL-100: work on at most ``limit`` requests at a time and refuse the rest with a 503.
+
+    The routes run on 40 threads; more requests than that wait for one. Without an end to
+    that queue, a burst makes every caller wait until the 15-second timeout, and the work is
+    done for answers nobody reads any more. A refusal costs almost nothing and says when to
+    come back. Probes are always let in, so a busy instance is not taken for a dead one.
+
+    It sits inside the timeout and the body limit: a request that timed out still counts until
+    its thread is done, and a client that sends its body slowly holds no place.
+    """
+
+    def __init__(self, app: ASGIApp, limit: int, on_refusal: Callable[[], None]) -> None:
+        if limit < 1:
+            raise ValueError("limit must be at least 1")
+        self.app = app
+        self.limit = limit
+        self.on_refusal = on_refusal
+        self.running = 0  # changed on the event loop only, so it needs no lock
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or scope.get("path") in UNTRACED:
+            await self.app(scope, receive, send)
+            return
+        if self.running >= self.limit:
+            self.on_refusal()
+            detail = "Too many requests are being worked on. Nothing was done; send it again."
+            refusal = _scoped_problem(scope, "overloaded", "Service Unavailable", detail)
+            await _send_problem(send, 503, refusal, [(b"retry-after", b"1")])
+            return
+        self.running += 1
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            self.running -= 1
 
 
 def _content_length(scope: Scope) -> int | None:

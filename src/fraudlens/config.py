@@ -106,6 +106,9 @@ class Settings(BaseSettings):
     # by then gets 408.
     request_timeout_seconds: float = Field(default=15.0, gt=0)
     body_timeout_seconds: float = Field(default=10.0, gt=0)
+    # FL-100 (ADR-0040): the most requests one API process works on at a time; more get 503
+    # with Retry-After at once instead of waiting for the timeout. 0 sets no limit.
+    max_concurrent_requests: int = Field(default=100, ge=0)
     # FL-73 (ADR-0024): Redis resilience. Connection failures are retried with backoff;
     # after breaker_failures failures in a row the feature store circuit opens for
     # breaker_reset_seconds and requests fail fast with 503.
