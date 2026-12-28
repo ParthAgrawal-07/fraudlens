@@ -46,6 +46,10 @@ services:
       # forge. Used once FRAUDLENS_TRUST_PROXY_HEADERS=true is set in the dashboard.
       - key: FRAUDLENS_CLIENT_IP_HEADER
         value: cf-connecting-ip
+      # FL-92 (ADR-0033): the pages' CSS and JavaScript from jsDelivr, a free CDN that serves
+      # this public repository at the commit the image was built from.
+      - key: FRAUDLENS_ASSET_CDN
+        value: https://cdn.jsdelivr.net/gh/ParthAgrawal-07/fraudlens@{build}/src/fraudlens/api/static/
       - key: FRAUDLENS_LOG_LEVEL
         value: INFO
       # One ONNX Runtime thread: the free instance has a fraction of one CPU.

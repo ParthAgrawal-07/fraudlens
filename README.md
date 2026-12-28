@@ -198,6 +198,8 @@ the real-data numbers are still to be filled.
 | [0029](docs/adr/0029-idempotency-keys.md) | Idempotency keys that return the first answer |
 | [0030](docs/adr/0030-opentelemetry-tracing.md) | OpenTelemetry traces, one span per request |
 | [0031](docs/adr/0031-redis-backups.md) | Daily Redis snapshots, restored in CI |
+| [0032](docs/adr/0032-several-instances-behind-a-load-balancer.md) | Several API instances behind a load balancer |
+| [0033](docs/adr/0033-page-files-and-cdn.md) | Page files with content hashes, and a free CDN |
 
 ## Testing strategy
 

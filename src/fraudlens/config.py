@@ -123,6 +123,9 @@ class Settings(BaseSettings):
     # caller's sampling decision, others are sampled at trace_sample_ratio.
     otlp_endpoint: str = ""
     trace_sample_ratio: float = Field(default=1.0, ge=0, le=1)
+    # FL-92 (ADR-0033): a CDN folder with the pages' CSS and JavaScript, where {build} is
+    # build_sha; empty serves them from here only.
+    asset_cdn: str = ""
     # FL-79 (ADR-0028): the git commit the image was built from, shown on /health so a
     # deploy can be checked from outside. The Dockerfile sets it from --build-arg GIT_SHA.
     build_sha: str = ""

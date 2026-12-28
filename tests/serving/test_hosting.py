@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 
 from fraudlens import bootstrap
 from fraudlens.api.app import create_app
+from fraudlens.api.assets import ASSETS
 from fraudlens.api.landing import landing_page
 from fraudlens.config import Settings
 from fraudlens.core.demo import DEMO_CUSTOMERS, DEMO_ID_BASE, demo_transactions
@@ -163,11 +164,14 @@ def test_demo_history_carries_model_inputs() -> None:
         assert row["p_email_domain"] == row["merchant_key"]
 
 
-def test_landing_inlines_assets_and_escapes_the_model_name() -> None:
+def test_landing_links_its_files_and_escapes_the_model_name() -> None:
     page = landing_page("</code><script>test()</script>")
     assert "<script>test()" not in page
-    assert "__SCRIPT__" not in page
-    assert "__STYLE__" not in page
-    assert 'fetch("/v1/score"' in page
-    assert "product_cd:" in page
-    assert "device_type:" in page
+    assert "__ASSETS__" not in page
+    script = ASSETS["landing.js"]
+    assert f'<script defer src="{script.path}"></script>' in page
+    assert ASSETS["landing.css"].path in page
+    source = script.body.decode()
+    assert 'fetch("/v1/score"' in source
+    assert "product_cd:" in source
+    assert "device_type:" in source

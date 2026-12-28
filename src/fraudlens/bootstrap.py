@@ -348,6 +348,7 @@ def build_app(settings: Settings | None = None) -> FastAPI:
     starts, not per request.
     """
     from fraudlens.api.app import Timeouts, create_app  # noqa: PLC0415 - no FastAPI in training
+    from fraudlens.api.assets import cdn_base  # noqa: PLC0415
     from fraudlens.api.logs import configure_logging  # noqa: PLC0415
 
     resolved = settings or Settings()
@@ -371,6 +372,7 @@ def build_app(settings: Settings | None = None) -> FastAPI:
         cache=build_cache(resolved, build_breaker(resolved, "cache"), redis),
         trends_cache_s=resolved.trends_cache_seconds,
         limiters=build_limiters(resolved, build_breaker(resolved, "rate limits")),
+        asset_cdn=cdn_base(resolved.asset_cdn, resolved.build_sha),
     )
 
 

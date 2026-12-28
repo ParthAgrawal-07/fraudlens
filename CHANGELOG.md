@@ -62,6 +62,9 @@ follow [Semantic Versioning](https://semver.org/). Each story is a GitHub issue 
   instead of the log itself, which could mean 50,000 entries, and each case status has its
   own index. All API code shares one Redis connection pool with a limit
   (`FRAUDLENS_REDIS_MAX_CONNECTIONS`, 48), where seven had none (FL-91, ADR-0026).
+- The pages' CSS and JavaScript are files that browsers keep, and each page loads only its
+  own. `FRAUDLENS_ASSET_CDN` serves them from a CDN: jsDelivr on the demo, free, checked by
+  hash, with this service's own copies as the fallback (FL-92, ADR-0033).
 
 ### Delivery
 - Continuous deployment: when CI passes on a push to `main`, `deploy.yml` builds the API
