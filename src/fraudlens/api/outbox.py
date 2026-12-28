@@ -207,7 +207,8 @@ class Records:
             self.metrics.audit_failures.inc()
             log.exception("audit entry not stored yet", extra={"action": entry.get("action")})
             # The trail's own time is when it stored the entry, so keep when it happened.
-            self.late.put({**entry, "occurred_at": datetime.now(UTC).isoformat()})
+            now = datetime.now(UTC).isoformat(timespec="milliseconds")
+            self.late.put({**entry, "occurred_at": now})
 
     def start(self, score_log: ScoreLog | None) -> ScoreBuffer | None:
         """Start the threads; the score log to use from now on."""
