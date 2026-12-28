@@ -205,6 +205,7 @@ the real-data numbers are still to be filled.
 | [0036](docs/adr/0036-error-tracking.md) | Error tracking inside FraudLens |
 | [0037](docs/adr/0037-feature-flags.md) | Feature flags an admin can turn while the API runs |
 | [0038](docs/adr/0038-dependency-updates.md) | Dependency updates every month, known vulnerabilities every week |
+| [0039](docs/adr/0039-content-security-policy.md) | A security policy for every page, and HTTPS only |
 
 ## Testing strategy
 
@@ -458,6 +459,9 @@ minute with bursts of 60 (`FRAUDLENS_RATE_LIMIT_PER_MINUTE`, `FRAUDLENS_RATE_LIM
 0 turns the limit off), then gets 429 with `Retry-After`. The limits are counted in Redis for
 all instances together. Repeated invalid keys from one
 address also get 429. Bodies over 64 KiB get 413.
+
+Every page says which scripts may run on it, and every answer asks browsers to use HTTPS only
+([ADR 0039](docs/adr/0039-content-security-policy.md)).
 
 A key that a person uses can also need a one-time code from an authenticator app
 ([ADR 0034](docs/adr/0034-second-factor-for-people.md)). The key alone then opens nothing; with

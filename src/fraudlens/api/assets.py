@@ -22,6 +22,12 @@ from fastapi import FastAPI, Response
 MEDIA_TYPES = {".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8"}
 #: The query a page is asked for with to use this service's files, not the CDN's.
 OWN = "own"
+#: Loads the page again with our own files when one from the CDN is refused or missing. A
+#: listener and not an attribute on each tag, because a page's policy allows scripts by hash.
+_FALLBACK = (
+    "<script>addEventListener('error',e=>{if(e.target.integrity)"
+    f"location.replace('?assets={OWN}')}},true)</script>"
+)
 FOREVER = "public, max-age=31536000, immutable"
 
 
@@ -55,12 +61,15 @@ def cdn_base(template: str, build: str) -> str:
         return ""
     if not template.startswith("https://"):
         raise ValueError("FRAUDLENS_ASSET_CDN must start with https://")
+    if any(c in " ;,'\"" for c in template):  # it is named in the pages' security policy
+        raise ValueError("FRAUDLENS_ASSET_CDN must be a plain address")
     return template.replace("{build}", build).rstrip("/") + "/"
 
 
 def asset_tags(*names: str, cdn: str = "") -> str:
     """The ``<link>`` and ``<script>`` tags for a page's files, in order."""
-    return "\n".join(_tag(ASSETS[name], cdn) for name in names)
+    tags = [_tag(ASSETS[name], cdn) for name in names]
+    return "\n".join([_FALLBACK, *tags] if cdn else tags)
 
 
 def _tag(asset: Asset, cdn: str) -> str:
@@ -68,10 +77,7 @@ def _tag(asset: Asset, cdn: str) -> str:
     address = asset.path
     if cdn:
         address = cdn + asset.name
-        checked = (
-            f' integrity="{asset.integrity}" crossorigin="anonymous"'
-            f" onerror=\"location.replace('?assets={OWN}')\""
-        )
+        checked = f' integrity="{asset.integrity}" crossorigin="anonymous"'
     if asset.name.endswith(".css"):
         return f'<link rel="stylesheet" href="{escape(address)}"{checked}>'
     return f'<script defer src="{escape(address)}"{checked}></script>'

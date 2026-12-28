@@ -85,6 +85,11 @@ follow [Semantic Versioning](https://semver.org/). Each story is a GitHub issue 
   for known vulnerabilities each week. The Mermaid checker moves to jsdom 31 and Mermaid 13,
   which removes its four (FL-98, ADR-0038).
 
+### Hardening checklist
+- A Content-Security-Policy on every answer: a page runs only its own scripts, named by file or
+  by hash, so injected code cannot read the API key kept in the tab. HSTS makes browsers use
+  HTTPS only (FL-99, ADR-0039).
+
 ### Delivery
 - Continuous deployment: when CI passes on a push to `main`, `deploy.yml` builds the API
   image from the commit with the newest release's bundle, smoke-tests it with auth off
