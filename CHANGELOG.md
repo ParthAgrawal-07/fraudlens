@@ -98,6 +98,10 @@ follow [Semantic Versioning](https://semver.org/). Each story is a GitHub issue 
 - Both pages ask again when the connection drops or the API is busy or restarting: up to three
   times, waiting longer each time and as long as `Retry-After` says. Only reads and changes with
   an `Idempotency-Key` are repeated (FL-102).
+- The pages: field edges, the focus ring and the chart stand out at least 3 to 1 in light and dark,
+  buttons answer the pointer and a press, corners and spaces come from shared tokens, a skip link
+  leads past the header, and opening a case takes the focus there. A reload or the back button
+  returns to the same filters, rows, case and scroll position (FL-103).
 
 ### Delivery
 - Continuous deployment: when CI passes on a push to `main`, `deploy.yml` builds the API

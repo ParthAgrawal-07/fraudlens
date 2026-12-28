@@ -18,8 +18,10 @@ function text(tag, value, cls) {
 
 function pill(decision) { return text("span", decision || "n/a", "pill " + (decision || "")); }
 
-function button(label, action, cls = "link") {
+/** `name` says more than `label` to who cannot see the row the button is in. */
+function button(label, action, cls = "link", name = "") {
   const node = text("button", label, cls);
+  if (name) node.setAttribute("aria-label", name);
   node.type = "button";
   node.addEventListener("click", action);
   return node;
@@ -103,6 +105,8 @@ async function signIn() {
 async function signOut() {
   await api("/v1/sessions", {method: "DELETE"}).catch(() => null);
   sessionStorage.removeItem(SESSION);
+  sessionStorage.removeItem(PLACE);
+  keepPlace = false;
   location.reload();  // nothing of what was loaded stays on the page
 }
 
@@ -216,7 +220,8 @@ class List {
     this.more.hidden = !this.cursor;
   }
 
-  async load(older = false) {
+  /** `count` rows, or the next page after those shown. */
+  async load(older = false, count = 50) {
     const signal = newest(this.id);
     if (needsKey()) {
       this.reset();
@@ -228,7 +233,7 @@ class List {
     this.wait();
     this.more.disabled = true;
     try {
-      const data = await api(this.path(older ? this.cursor : null), {}, signal);
+      const data = await api(this.path({cursor: older ? this.cursor : null, limit: Math.min(count, 200)}), {}, signal);
       const rows = this.rows(data);
       const from = older ? this.items.length : 0;
       this.items = older ? [...this.items, ...rows] : rows;
@@ -272,14 +277,15 @@ const filters = () => ({
 });
 
 const results = new List("results", 8, {
-  path: cursor => "/v1/transactions?" + query({...filters(), cursor}),
+  path: page => "/v1/transactions?" + query({...filters(), ...page}),
   rows: data => data.entries,
   row: e => {
     const row = document.createElement("tr");
     const decision = document.createElement("td");
     decision.append(pill(e.decision));
     const action = document.createElement("td");
-    action.append(button("Open case", event => openCase(e.transaction_id, event.currentTarget)));
+    action.append(button("Open case", event => openCase(e.transaction_id, event.currentTarget), "link",
+      "Open case for transaction " + e.transaction_id));
     row.append(text("td", fmtTime(e.event_time)), text("td", e.transaction_id), text("td", e.user_key || ""),
       text("td", e.amount == null ? "" : "$" + Number(e.amount).toFixed(2)), text("td", fmtPct(e.fraud_probability)),
       decision, text("td", e.top_reasons || ""), action);
@@ -308,13 +314,13 @@ function clearFilters() {
 }
 
 const cases = new List("cases", 7, {
-  path: cursor => "/v1/cases?" + query({status: el("case-status").value, cursor}),
+  path: page => "/v1/cases?" + query({status: el("case-status").value, ...page}),
   rows: data => data.cases,
   row: saved => {
     const c = withUnsaved(saved);
     const row = document.createElement("tr");
     const action = document.createElement("td");
-    action.append(button("View", () => transition(() => showCase(saved))));
+    action.append(button("View", () => goToCase(saved), "link", "View case " + c.case_id));
     row.append(text("td", c.case_id), text("td", c.transaction_id), text("td", fmtPct(c.fraud_probability)),
       text("td", c.status + (c.resolution ? " (" + c.resolution + ")" : "")), text("td", c.assignee || ""),
       text("td", fmtTime(c.opened_at)), action);
@@ -383,7 +389,7 @@ function drawTrend(svg, buckets) {
       rect.setAttribute("y", y.toFixed(1));
       rect.setAttribute("width", Math.max(1, width - 2).toFixed(1));
       rect.setAttribute("height", h.toFixed(1));
-      rect.style.fill = "var(--" + key + ")";
+      rect.style.fill = "var(--chart-" + key + ")";
       const title = document.createElementNS("http://www.w3.org/2000/svg", "title");
       title.textContent = fmtTime(b.start) + ": " + b[key] + " " + key + (b[key] === 1 ? "" : "s");
       rect.append(title);
@@ -401,11 +407,7 @@ async function openCase(transactionId, trigger) {
     toast("Case " + created.case_id + " opened");
     el("case-status").value = "open";
     await cases.load();
-    transition(() => {
-      showCase(created);
-      el("detail-title").focus({preventScroll: true});
-      el("detail").scrollIntoView({block: "nearest"});
-    });
+    goToCase(created);
   } catch { /* the error banner explains it */ } finally {
     trigger.disabled = false;
   }
@@ -420,6 +422,15 @@ function withUnsaved(c) {
     notes: [...c.notes, ...mine.filter(change => change.note)
       .map(change => ({at: change.at, by: "you", text: change.note, saving: true}))]
   };
+}
+
+/** Show a case and go there: the focus too, so the keyboard and a screen reader follow. */
+function goToCase(c) {
+  transition(() => {
+    showCase(c);
+    el("detail-title").focus({preventScroll: true});
+    el("detail").scrollIntoView({block: "nearest"});
+  });
 }
 
 function showCase(c) {
@@ -503,6 +514,8 @@ async function resolve(resolution) {
   const case_id = current.case_id;
   const along = typed();
   resolving.add(case_id);
+  // Its buttons go off now, and a button that goes off drops the focus.
+  if (el("case-form").contains(document.activeElement)) el("detail-title").focus({preventScroll: true});
   drawCase();
   if (!await undoable("Case " + case_id + " " + closing[resolution])) {
     resolving.delete(case_id);
@@ -622,6 +635,50 @@ function flagRow(flag) {
   return node;
 }
 
+// ---------------------------------------------------------------- the place (FL-103)
+
+const PLACE = "fraudlens-place";
+const KEPT = ["hours", "f-txn", "f-user", "f-device", "f-decision", "f-min", "case-status"];
+let keepPlace = true;
+const scroller = list => list.body.closest(".table");
+
+/** What a reload or the back button should bring back. It stays in this tab. */
+function savePlace() {
+  if (!keepPlace) return;
+  const lists = [results, cases].map(list => [list.id, {rows: list.items.length, top: scroller(list).scrollTop}]);
+  sessionStorage.setItem(PLACE, JSON.stringify({
+    fields: KEPT.map(id => [id, el(id).value]), lists: Object.fromEntries(lists),
+    open: ["flags", "errors"].filter(id => el(id).open), case_id: current?.case_id, top: scrollY
+  }));
+}
+
+/** The place as it was left, or null on a first visit, which starts clean. */
+function lastPlace() {
+  const how = performance.getEntriesByType("navigation")[0]?.type;
+  return how === "reload" || how === "back_forward" ? JSON.parse(sessionStorage.getItem(PLACE) || "null") : null;
+}
+
+async function goBackTo(place) {
+  keepPlace = false;  // until all of it is back, what was saved still counts
+  let moved = false;
+  for (const kind of ["wheel", "touchmove", "pointerdown", "keydown"]) {
+    addEventListener(kind, () => { moved = true; }, {once: true, passive: true});
+  }
+  for (const [id, value] of place.fields) el(id).value = value;
+  for (const id of place.open) el(id).open = true;
+  await Promise.all([loadTrends(), ...[results, cases].map(list => list.load(false, place.lists[list.id].rows || 50))]);
+  if (cases.body.hasAttribute("data-ready")) {
+    for (const list of [results, cases]) scroller(list).scrollTop = place.lists[list.id].top;
+    if (place.case_id && !current) {
+      const c = await api("/v1/cases/" + place.case_id).catch(() => null);
+      if (c && !current) showCase(c);
+    }
+    if (!moved) scrollTo({top: place.top, behavior: "instant"});
+  }
+  keepPlace = true;
+}
+addEventListener("pagehide", savePlace);
+
 // ---------------------------------------------------------------- events
 
 el("flags").addEventListener("toggle", () => { if (el("flags").open) loadFlags(); });
@@ -660,4 +717,6 @@ function refresh() {
   results.load();
   cases.load();
 }
-refresh();
+const before = lastPlace();
+if (before) goBackTo(before);
+else refresh();

@@ -685,6 +685,7 @@ def test_signing_in_with_a_key_and_a_code(browser: Any, two_step_url: tuple[str,
     page.get_by_role("button", name="Sign out").click()
     sync_api.expect(page.locator("#cases")).to_contain_text("Enter your API key")
     assert "fls_" not in page.evaluate("JSON.stringify(sessionStorage)")
+    assert page.evaluate("sessionStorage.getItem('fraudlens-place')") is None  # FL-103
     page.close()
 
 
@@ -797,4 +798,119 @@ def test_a_page_repeats_only_what_is_safe_to_repeat(browser: Any, open_url: str)
         answer.update(final)
         assert page.evaluate(asking, {}) == final["status"]
         assert len(sent) == 1
+    page.close()
+
+
+# ---------------------------------------------------------------- FL-103: contrast, keys, place
+
+CONTRAST = """([front, behind]) => {
+  const light = color => {
+    const c = document.createElement("canvas").getContext("2d");
+    c.fillStyle = color;
+    c.fillRect(0, 0, 1, 1);
+    const [r, g, b] = [...c.getImageData(0, 0, 1, 1).data].slice(0, 3)
+      .map(v => v / 255).map(v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const probe = document.createElement("span");
+  document.body.append(probe);
+  const [high, low] = [front, behind].map(name => {
+    probe.style.color = "var(" + name + ")";
+    return light(getComputedStyle(probe).color);
+  }).sort((a, b) => b - a);
+  probe.remove();
+  return (high + 0.05) / (low + 0.05);
+}"""
+
+
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_colors_stand_out_from_what_they_are_on(browser: Any, open_url: str, scheme: str) -> None:
+    """WCAG 2.2: 4.5 to 1 for words, 3 to 1 for edges, the focus ring and the chart."""
+    page = browser.new_page(color_scheme=scheme)
+    page.goto(open_url + "/dashboard")
+    pairs = [("--ink", "--surface", 4.5), ("--muted", "--surface", 4.5), ("--muted", "--page", 4.5)]
+    pairs += [("--link", "--surface", 4.5), ("--link", "--quiet", 4.5), ("--ink", "--quiet", 4.5)]
+    pairs += [(f"--{tone}", f"--{tone}-bg", 4.5) for tone in ("good", "warn", "bad")]
+    pairs += [(name, "--surface", 3) for name in ("--field-edge", "--focus")]
+    pairs += [("--focus", "--page", 3), ("--focus", "--quiet", 3)]
+    pairs += [("--chart-review", "--sunken", 3), ("--chart-block", "--sunken", 3)]
+    for front, behind, least in pairs:
+        found = page.evaluate(CONTRAST, [front, behind])
+        assert found >= least, f"{front} on {behind} is {found:.2f} to 1"
+    page.close()
+
+
+def test_the_dashboard_works_from_the_keyboard(browser: Any, open_url: str) -> None:
+    page = browser.new_page()
+    _score(page, open_url, 1)
+    page.goto(open_url + "/dashboard")
+    page.keyboard.press("Tab")
+    skip = page.get_by_role("link", name="Skip to the content")
+    sync_api.expect(skip).to_be_focused()
+    sync_api.expect(skip).to_be_in_viewport()
+    page.keyboard.press("Enter")
+    sync_api.expect(page.locator("main")).to_be_focused()
+    page.keyboard.press("Tab")
+    sync_api.expect(page.locator("#hours")).to_be_focused()
+
+    title = page.locator("#detail-title")
+    page.get_by_role("button", name="Open case for transaction 1000").press("Enter")
+    sync_api.expect(title).to_be_focused()
+    page.locator("#hours").focus()
+    page.get_by_role("button", name=re.compile("^View case ")).press("Enter")
+    sync_api.expect(title).to_be_focused()
+    # Its buttons go off while the change waits; the focus stays by the case.
+    page.locator("[data-resolve=legitimate]").press("Enter")
+    sync_api.expect(title).to_be_focused()
+    page.close()
+
+
+def test_buttons_answer_the_pointer(browser: Any, open_url: str) -> None:
+    page = browser.new_page()
+    page.goto(open_url + "/dashboard")
+    search = page.get_by_role("button", name="Search")
+    look = "e => { const s = getComputedStyle(e); return [s.backgroundColor, s.filter]; }"
+    rest = search.evaluate(look)
+    search.hover()
+    over = search.evaluate(look)
+    page.mouse.down()
+    pressed = search.evaluate(look)
+    page.mouse.up()
+    assert rest[0] != over[0]
+    assert over[1] != pressed[1]
+    page.close()
+
+
+def test_a_reload_comes_back_to_the_same_place(browser: Any, open_url: str) -> None:
+    page = browser.new_page(viewport={"width": 1280, "height": 500})
+    _score(page, open_url, 60)
+    page.goto(open_url + "/dashboard")
+    rows = page.locator("#results tr")
+    page.fill("#f-user", "cust-1")
+    page.click("#search button")
+    page.click("#results-more")
+    sync_api.expect(rows).to_have_count(60)
+    page.get_by_role("button", name="Open case for transaction 1050").click()
+    title = page.locator("#detail-title")
+    sync_api.expect(title).to_contain_text("1050")
+    page.select_option("#hours", "168")
+    page.locator(".table.fixed").evaluate("e => { e.scrollTop = 900; }")
+    page.evaluate("scrollTo({top: 640, behavior: 'instant'})")
+
+    page.reload()
+    sync_api.expect(rows).to_have_count(60)
+    sync_api.expect(title).to_contain_text("1050")
+    page.wait_for_function("keepPlace")
+    assert page.input_value("#f-user") == "cust-1"
+    assert page.input_value("#hours") == "168"
+    assert page.locator(".table.fixed").evaluate("e => e.scrollTop") == 900
+    assert page.evaluate("scrollY") == pytest.approx(640, abs=1)
+
+    page.goto(open_url + "/")
+    page.go_back()
+    sync_api.expect(rows).to_have_count(60)
+    page.goto(open_url + "/")
+    page.goto(open_url + "/dashboard")  # a new visit starts clean
+    sync_api.expect(rows).to_have_count(50)
+    assert page.input_value("#f-user") == ""
     page.close()
