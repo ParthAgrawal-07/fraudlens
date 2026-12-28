@@ -43,6 +43,7 @@ from fraudlens.core.versioning import file_sha256
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
+    from redis import Redis
 
     from fraudlens.adapters.mlflow_sink import MlflowMetricsSink
 
@@ -97,33 +98,39 @@ def build_online_features(
     )
 
 
+def build_redis(settings: Settings) -> Redis:
+    """FL-91: the one bounded connection pool an API process shares between its adapters."""
+    return connect(
+        settings.redis_url,
+        socket_timeout=settings.redis_timeout_seconds,
+        retries=settings.redis_retries,
+        max_connections=settings.redis_max_connections,
+    )
+
+
 def build_breaker(settings: Settings, name: str) -> CircuitBreaker:
     return CircuitBreaker(settings.breaker_failures, settings.breaker_reset_seconds, name=name)
 
 
-def build_case_store(settings: Settings, breaker: CircuitBreaker | None = None) -> RedisCaseStore:
+def build_case_store(
+    settings: Settings, breaker: CircuitBreaker | None = None, client: Redis | None = None
+) -> RedisCaseStore:
     """FL-75: analysts' cases, next to the online features; closed cases expire with the
     audit retention."""
     return RedisCaseStore(
-        connect(
-            settings.redis_url,
-            socket_timeout=settings.redis_timeout_seconds,
-            retries=settings.redis_retries,
-        ),
+        client or build_redis(settings),
         settings.redis_prefix,
         retention_days=settings.audit_retention_days,
         breaker=breaker,
     )
 
 
-def build_audit_log(settings: Settings, breaker: CircuitBreaker | None = None) -> RedisAuditLog:
+def build_audit_log(
+    settings: Settings, breaker: CircuitBreaker | None = None, client: Redis | None = None
+) -> RedisAuditLog:
     """The FL-73 audit trail: a Redis Stream next to the online features."""
     return RedisAuditLog(
-        connect(
-            settings.redis_url,
-            socket_timeout=settings.redis_timeout_seconds,
-            retries=settings.redis_retries,
-        ),
+        client or build_redis(settings),
         key=settings.audit_log_key,
         retention_days=settings.audit_retention_days,
         maxlen=settings.audit_maxlen,
@@ -132,31 +139,25 @@ def build_audit_log(settings: Settings, breaker: CircuitBreaker | None = None) -
 
 
 def build_idempotency_store(
-    settings: Settings, breaker: CircuitBreaker | None = None
+    settings: Settings, breaker: CircuitBreaker | None = None, client: Redis | None = None
 ) -> RedisIdempotencyStore | None:
     """FL-83: the answers kept for ``Idempotency-Key`` retries, or None when off."""
     if settings.idempotency_ttl_seconds == 0:
         return None
     return RedisIdempotencyStore(
-        connect(
-            settings.redis_url,
-            socket_timeout=settings.redis_timeout_seconds,
-            retries=settings.redis_retries,
-        ),
+        client or build_redis(settings),
         settings.redis_prefix,
         ttl_s=settings.idempotency_ttl_seconds,
         breaker=breaker,
     )
 
 
-def build_cache(settings: Settings, breaker: CircuitBreaker | None = None) -> RedisCache:
+def build_cache(
+    settings: Settings, breaker: CircuitBreaker | None = None, client: Redis | None = None
+) -> RedisCache:
     """FL-88: short-lived answers, next to the online features."""
     return RedisCache(
-        connect(
-            settings.redis_url,
-            socket_timeout=settings.redis_timeout_seconds,
-            retries=settings.redis_retries,
-        ),
+        client or build_redis(settings),
         settings.redis_prefix,
         breaker=breaker,
     )
@@ -168,7 +169,13 @@ def build_limiters(settings: Settings, breaker: CircuitBreaker | None = None) ->
     if settings.rate_limit_store == "memory":
         return None
     # No retries: a limit is not worth waiting for, and the fallback is ready.
-    client = connect(settings.redis_url, socket_timeout=settings.redis_timeout_seconds, retries=0)
+    # Its own connections, so a queue for the others does not hold up the limit check.
+    client = connect(
+        settings.redis_url,
+        socket_timeout=settings.redis_timeout_seconds,
+        retries=0,
+        max_connections=max(1, settings.redis_max_connections // 2),
+    )
 
     def shared(scope: str, rate: float, burst: int) -> RateLimiter:
         return FallbackLimiter(
@@ -196,22 +203,24 @@ def build_tracer(settings: Settings) -> OtelTracer | None:
     )
 
 
-def build_score_log(settings: Settings) -> RedisScoreLog | None:
+def build_score_log(settings: Settings, client: Redis | None = None) -> RedisScoreLog | None:
     """The Redis Stream score log the drift job reads (FL-20), or None when it is off."""
     if settings.score_log_maxlen == 0:
         return None
-    return RedisScoreLog.from_url(
-        settings.redis_url,
+    return RedisScoreLog(
+        client or build_redis(settings),
         key=settings.score_log_key,
         maxlen=settings.score_log_maxlen,
-        socket_timeout=settings.redis_timeout_seconds,
         retention_days=settings.score_log_retention_days,
         breaker=build_breaker(settings, "score log"),
     )
 
 
 def build_scoring_service(
-    settings: Settings, *, engine: RedisOnlineFeatureEngine | None = None
+    settings: Settings,
+    *,
+    engine: RedisOnlineFeatureEngine | None = None,
+    client: Redis | None = None,
 ) -> ScoringService:
     """The FL-18 scoring service: the bundle at ``FRAUDLENS_BUNDLE_DIR``, its student in ONNX
     Runtime, the Redis online features (with the bundle's feature config), the clock and
@@ -224,11 +233,12 @@ def build_scoring_service(
         or bundle.policy.review_rate > settings.review_capacity
     ):
         raise ValueError("champion exceeds deployment limits")
-    features = engine or build_online_features(
-        settings,
-        bundle.feature_config,
+    client = client or build_redis(settings)
+    features = engine or RedisOnlineFeatureEngine(
+        client,
+        config=bundle.feature_config,
+        prefix=settings.redis_prefix,
         history=bundle.history,
-        socket_timeout=settings.redis_timeout_seconds,
         breaker=build_breaker(settings, "feature store"),
     )
     candidate, candidate_version, policy = _candidate(settings, bundle)
@@ -237,7 +247,7 @@ def build_scoring_service(
         build_student_model(settings, bundle),
         features,
         build_clock(),
-        build_score_log(settings),
+        build_score_log(settings, client),
         candidate=candidate,
         candidate_version=candidate_version,
         candidate_policy=policy,
@@ -345,17 +355,20 @@ def build_app(settings: Settings | None = None) -> FastAPI:
     # FL-82: cases and the audit trail share a circuit of their own, so trouble there never
     # stops scoring.
     records = build_breaker(resolved, "cases and audit")
+    redis = build_redis(resolved)
     return create_app(
-        lambda: start_scoring_service(resolved),
+        lambda: start_scoring_service(resolved, redis),
         access=build_access_policy(resolved),
         max_body_bytes=resolved.max_body_bytes,
-        audit=build_audit_log(resolved, records),
-        cases=build_case_store(resolved, records),
+        audit=build_audit_log(resolved, records, redis),
+        cases=build_case_store(resolved, records, redis),
         build=resolved.build_sha or None,
-        idempotency=build_idempotency_store(resolved, build_breaker(resolved, "idempotency keys")),
+        idempotency=build_idempotency_store(
+            resolved, build_breaker(resolved, "idempotency keys"), redis
+        ),
         timeouts=Timeouts(resolved.request_timeout_seconds, resolved.body_timeout_seconds),
         tracer=build_tracer(resolved),
-        cache=build_cache(resolved, build_breaker(resolved, "cache")),
+        cache=build_cache(resolved, build_breaker(resolved, "cache"), redis),
         trends_cache_s=resolved.trends_cache_seconds,
         limiters=build_limiters(resolved, build_breaker(resolved, "rate limits")),
     )
@@ -379,13 +392,17 @@ def build_access_policy(settings: Settings) -> AccessPolicy:
     )
 
 
-def start_scoring_service(settings: Settings) -> ScoringService:
+def start_scoring_service(settings: Settings, client: Redis | None = None) -> ScoringService:
     """Build the scoring service, warm its models and, when asked, seed the demo customers.
 
     Seeding needs Redis; if Redis is not up yet the API still starts (``/ready`` says 503
     until it is) and the demo customers simply start with no history (FL-22).
     """
-    service = build_scoring_service(settings)
+    service = (
+        build_scoring_service(settings, client=client)
+        if client is not None
+        else build_scoring_service(settings)
+    )
     try:
         service.warm_up()
     except Exception:

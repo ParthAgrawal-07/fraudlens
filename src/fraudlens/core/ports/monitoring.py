@@ -22,6 +22,14 @@ class ScoreLog(Protocol):
         first, each with its own cursor (FL-88)."""
         ...
 
+    def matching(
+        self, field: str, value: object, count: int, cursor: str | None
+    ) -> Sequence[tuple[str, Mapping[str, Any]]] | None:
+        """Like :meth:`before`, from an index, for entries whose ``field`` (transaction_id,
+        user_key or device_key) may be ``value``; the caller still compares them. None when
+        the index does not cover the whole log (FL-91)."""
+        ...
+
 
 class AuditLog(Protocol):
     """FL-73: an append-only record of who changed what (labels, cases, access refusals).

@@ -57,6 +57,12 @@ follow [Semantic Versioning](https://semver.org/). Each story is a GitHub issue 
   `make scale` runs several instances behind HAProxy, and `make scale-check` proves in CI
   that three behave as one (FL-90, ADR-0032).
 
+### App checklist
+- Search by transaction, user or device and opening a case read an index of the score log
+  instead of the log itself, which could mean 50,000 entries, and each case status has its
+  own index. All API code shares one Redis connection pool with a limit
+  (`FRAUDLENS_REDIS_MAX_CONNECTIONS`, 48), where seven had none (FL-91, ADR-0026).
+
 ### Delivery
 - Continuous deployment: when CI passes on a push to `main`, `deploy.yml` builds the API
   image from the commit with the newest release's bundle, smoke-tests it with auth off

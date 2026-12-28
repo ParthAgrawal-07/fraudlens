@@ -45,6 +45,10 @@ class Settings(BaseSettings):
     redis_prefix: str = "fraudlens:v2"
     bundle_dir: Path = Path("bundle")
     redis_timeout_seconds: float = Field(default=0.5, gt=0)
+    # FL-91: the most Redis connections one API process opens. Everything but the rate
+    # limiter shares them; the limiter has half as many of its own on top. The API works on
+    # 40 requests at a time, so at 48 nothing waits for a connection.
+    redis_max_connections: int = Field(default=48, ge=1)
     # FL-20: the API keeps the features and score of the latest scored transactions in a
     # Redis Stream for the drift job; 0 turns it off.
     score_log_maxlen: int = Field(default=50_000, ge=0)

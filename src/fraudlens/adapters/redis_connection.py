@@ -7,6 +7,10 @@
   asks the sentinels for the current primary on every reconnect, so a promoted replica is
   found without a restart (``rediss+sentinel://`` for TLS to the data nodes).
 
+FL-91: a client keeps at most ``max_connections`` open. A caller that finds them all in use
+waits for one, up to the socket timeout, instead of opening another, so a burst of requests
+cannot use up the connections the server allows.
+
 Every client retries a command that failed to connect, with exponential backoff, and
 checks idle connections before use. A retried write that had already been applied comes
 back as a duplicate (409), which the API documents as "already recorded".
@@ -19,7 +23,7 @@ from functools import wraps
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from redis import Redis
+from redis import BlockingConnectionPool, Redis
 from redis.backoff import ExponentialBackoff
 from redis.exceptions import ConnectionError as RedisConnectionError
 from redis.exceptions import RedisError
@@ -30,6 +34,10 @@ from fraudlens.core.breaker import CircuitBreaker
 from fraudlens.core.features.online import FeatureStoreUnavailableError
 
 SENTINEL_SCHEMES = {"redis+sentinel", "rediss+sentinel"}
+#: Connections one client may hold, unless told otherwise.
+MAX_CONNECTIONS = 48
+#: Seconds to wait for a free connection when there is no socket timeout.
+POOL_WAIT_S = 5.0
 
 
 def reachable[**P, R](method: Callable[P, R]) -> Callable[P, R]:
@@ -77,10 +85,13 @@ def connect(
     socket_timeout: float | None = None,
     retries: int = 2,
     health_check_interval: int = 30,
+    max_connections: int = MAX_CONNECTIONS,
 ) -> Redis:
     """A ``decode_responses=True`` client for ``url`` with retries on connection loss."""
     if retries < 0:
         raise ValueError("retries must be at least 0")
+    if max_connections < 1:
+        raise ValueError("max_connections must be at least 1")
     common: dict[str, Any] = {
         "decode_responses": True,
         "socket_timeout": socket_timeout,
@@ -91,7 +102,13 @@ def connect(
     }
     parts = urlsplit(url)
     if parts.scheme not in SENTINEL_SCHEMES:
-        return Redis.from_url(url, **common)
+        pool = BlockingConnectionPool.from_url(
+            url,
+            max_connections=max_connections,
+            timeout=socket_timeout if socket_timeout is not None else POOL_WAIT_S,
+            **common,
+        )
+        return Redis(connection_pool=pool)
     hosts = []
     for item in parts.netloc.rsplit("@", 1)[-1].split(","):
         host, _, port = item.rpartition(":")
@@ -116,6 +133,7 @@ def connect(
         username=username,
         password=password,
         ssl=parts.scheme.startswith("rediss"),
+        max_connections=max_connections,  # refused at once, not waited for, with Sentinel
         **common,
     )
     return client

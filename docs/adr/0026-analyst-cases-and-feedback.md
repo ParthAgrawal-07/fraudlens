@@ -55,3 +55,22 @@ Risk trends do need every entry in their window, so their answer is kept in Redi
 seconds (`FRAUDLENS_TRENDS_CACHE_SECONDS`), shared by all instances. Redis trouble there is
 a cache miss, never an error. Scores are not cached: every payment changes the state the
 next one reads.
+
+## Update (FL-91): indexes
+
+Search by transaction, user or device read the log until its page was full, so a payment
+that is not there cost the whole log. The score log now keeps an index: one sorted set whose
+members are a lookup term and the entry's position, in that order, so one range read finds
+the newest entries of one user. One script writes the entry and its index members and takes
+trimmed entries out of both, so the index never outgrows the log. It costs about 380 bytes
+per entry (measured on Redis 7): 19 MB at the default 50,000 entries, 0.8 MB on the demo's
+2,000. On 20,000 entries a search for a user who is not there went from 310 ms to under 1.
+
+Entries written by a version without the index, before this deploy or during a rollback, are
+not in it. The script notices them (the newest entry is not the one it wrote last), starts
+the index again from its own entry, and until older entries are trimmed the API reads the log
+as before. A search can be slower for a while, but never misses a payment.
+
+Cases have an index per status next to the one of all cases. The first list after an upgrade
+fills them. Searches by decision or minimum risk alone still read the log: nearly every page
+of those fills within a few hundred entries.
