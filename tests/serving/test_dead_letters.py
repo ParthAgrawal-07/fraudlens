@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable, Mapping
+from datetime import datetime
 from typing import Any
 
 import fakeredis
@@ -141,7 +142,8 @@ def test_an_audit_entry_from_an_outage_arrives_with_its_own_time(
         _until(lambda: bool(audit.recent(1)))
         (entry,) = client.get("/v1/audit").json()["entries"]
         assert entry["action"] == "label"
-        assert entry["occurred_at"] <= entry["at"]
+        happened, stored = (datetime.fromisoformat(entry[k]) for k in ("occurred_at", "at"))
+        assert happened <= stored
         metrics = client.get("/metrics").text
         assert "fraudlens_audit_failures_total 1.0" in metrics
         assert "fraudlens_audit_lost_total 0.0" in metrics
