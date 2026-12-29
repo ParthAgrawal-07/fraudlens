@@ -35,6 +35,13 @@ groups:
         labels: {severity: warning}
         annotations:
           summary: "unexpected {{ $labels.kind }} error; see /v1/errors"
+      # FL-100: some callers were told to come back. For minutes on end it needs more instances.
+      - alert: FraudLensOverloaded
+        expr: sum(rate(fraudlens_overloaded_total[5m])) > 0
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "the API has been refusing requests for 5 minutes because it is full"
       - alert: FraudLensBlockRateJump
         expr: sum(rate(fraudlens_decisions_total{decision="block"}[15m])) / sum(rate(fraudlens_decisions_total[15m])) > 3 * (sum(rate(fraudlens_decisions_total{decision="block"}[1d])) / sum(rate(fraudlens_decisions_total[1d])))
         for: 10m

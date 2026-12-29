@@ -89,6 +89,9 @@ follow [Semantic Versioning](https://semver.org/). Each story is a GitHub issue 
 - A Content-Security-Policy on every answer: a page runs only its own scripts, named by file or
   by hash, so injected code cannot read the API key kept in the tab. HSTS makes browsers use
   HTTPS only (FL-99, ADR-0039).
+- A cap on the requests one instance works on at a time (`FRAUDLENS_MAX_CONCURRENT_REQUESTS`,
+  100). More get 503 `overloaded` with `Retry-After` at once, where they used to wait for the
+  timeout, and an alert says when that goes on (FL-100, ADR-0040).
 
 ### Delivery
 - Continuous deployment: when CI passes on a push to `main`, `deploy.yml` builds the API

@@ -97,6 +97,11 @@ class ApiMetrics:
         )
         for kind in ("server", "browser"):
             self.errors.labels(kind)  # shown as 0, so the first error is an increase
+        self.overloaded = Counter(
+            "fraudlens_overloaded",
+            "Requests refused because too many were being worked on (FL-100).",
+            registry=self.registry,
+        )
         self.idempotency = Counter(
             "fraudlens_idempotency",
             "Requests with a reused Idempotency-Key, by outcome (FL-83).",
