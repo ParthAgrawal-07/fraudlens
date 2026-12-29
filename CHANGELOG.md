@@ -103,6 +103,12 @@ follow [Semantic Versioning](https://semver.org/). Each story is a GitHub issue 
   leads past the header, and opening a case takes the focus there. A reload or the back button
   returns to the same filters, rows, case and scroll position (FL-103).
 
+### Second hardening checklist
+- A failed sign-in gives one answer, whichever part was wrong. `GET /v1/sessions` and the
+  dashboard list the devices signed in with a key and sign them out. The admin routes can be
+  kept to some networks (`FRAUDLENS_ADMIN_NETWORKS`) and to sessions opened with a code
+  (`FRAUDLENS_ADMIN_SECOND_FACTOR`), both off by default (FL-104, ADR-0042).
+
 ### Delivery
 - Continuous deployment: when CI passes on a push to `main`, `deploy.yml` builds the API
   image from the commit with the newest release's bundle, smoke-tests it with auth off

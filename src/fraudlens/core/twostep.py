@@ -15,7 +15,7 @@ import hmac
 import re
 import secrets
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Protocol
 from urllib.parse import quote
@@ -28,10 +28,31 @@ DIGITS = 6
 DRIFT = 1
 MIN_SECRET_BYTES = 16
 SESSION_PREFIX = "fls_"
+#: Characters of a session's name that name it to its owner.
+PUBLIC_ID = 16
+
+
+@dataclass(frozen=True, slots=True)
+class Session:
+    """One signed-in device, as its owner sees it in the list (FL-104). Times are Unix
+    seconds; ``client`` is the network address it signed in from."""
+
+    name: str
+    device: str
+    client: str
+    opened_at: float
+    seen_at: float
+    ends_at: float
+
+    @property
+    def public_id(self) -> str:
+        """Enough of the name to point at one session. The name is a hash of the token, so
+        neither opens anything."""
+        return self.name[:PUBLIC_ID]
 
 
 class SessionStore(Protocol):
-    def open(self, name: str, owner: str, ttl_s: int) -> None:
+    def open(self, owner: str, session: Session, ttl_s: int) -> None:
         """Remember a session for ``ttl_s`` seconds."""
         ...
 
@@ -40,6 +61,14 @@ class SessionStore(Protocol):
         ...
 
     def close(self, name: str) -> None: ...
+
+    def seen(self, key_id: str, name: str, now: float) -> None:
+        """Note that a session was used (at most once a minute is enough)."""
+        ...
+
+    def sessions(self, key_id: str) -> Sequence[Session]:
+        """The sessions of one key that are still open."""
+        ...
 
     def spend(self, code: str, ttl_s: int) -> bool:
         """Mark a one-time code as used; False if it already was."""
@@ -124,30 +153,54 @@ class TwoStep:
     def covers(self, principal: Principal) -> bool:
         return principal.key_id in self.secrets
 
-    def open(self, principal: Principal, code: str) -> str | None:
+    def open(
+        self, principal: Principal, code: str, *, device: str = "", client: str = ""
+    ) -> str | None:
         """A new session's token, or None when the code is wrong or was used before."""
-        step = matching_step(self.secrets[principal.key_id], code, self.now())
+        now = self.now()
+        step = matching_step(self.secrets[principal.key_id], code, now)
         if step is None or not self.store.spend(
             f"{principal.key_id}:{step}", STEP_S * (2 * DRIFT + 1)
         ):
             return None
         token = SESSION_PREFIX + secrets.token_urlsafe(32)
-        self.store.open(_name(token), self._owner(principal.key_id), self.ttl_s)
+        session = Session(_name(token), device, client, now, now, now + self.ttl_s)
+        self.store.open(self._owner(principal.key_id), session, self.ttl_s)
         return token
 
     def resume(self, token: str) -> Principal | None:
         """Who a session belongs to, or None when it is over. Changing a key, its role or its
         secret ends its sessions, because they are part of what the store remembers."""
-        owner = self.store.owner(_name(token))
+        name = _name(token)
+        owner = self.store.owner(name)
         if owner is None:
             return None
         key_id = owner.partition(":")[0]
         if key_id not in self.secrets or not hmac.compare_digest(owner, self._owner(key_id)):
             return None
+        self.store.seen(key_id, name, self.now())
         return self.keyring.principal(key_id)
 
     def close(self, token: str) -> None:
         self.store.close(_name(token))
+
+    def devices(self, principal: Principal, token: str | None) -> list[tuple[Session, bool]]:
+        """The key's open sessions, the last used first, and whether each is ``token``'s."""
+        current = _name(token) if token else None
+        found = sorted(self.store.sessions(principal.key_id), key=lambda s: -s.seen_at)
+        return [(session, session.name == current) for session in found]
+
+    def close_devices(
+        self, principal: Principal, token: str | None, public_id: str | None = None
+    ) -> int:
+        """End the session called ``public_id``, or without one every session but
+        ``token``'s. Only the principal's own sessions are looked at."""
+        ended = 0
+        for session, current in self.devices(principal, token):
+            if session.public_id == public_id if public_id else not current:
+                self.store.close(session.name)
+                ended += 1
+        return ended
 
     def _owner(self, key_id: str) -> str:
         key = self.keyring.get(key_id)

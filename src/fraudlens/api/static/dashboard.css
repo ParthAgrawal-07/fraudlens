@@ -38,6 +38,9 @@ summary h2{margin:0}
 details[open] summary{margin-bottom:var(--space-2)}
 .fault{border-top:1px solid var(--edge);padding:12px 0;display:grid;gap:var(--space-1)}
 .fault .line{align-items:baseline;flex-wrap:nowrap}
+#devices{margin-top:var(--space-3)}
+#devices summary{justify-content:flex-start;gap:var(--space-2);font-size:14px;font-weight:600}
+#device-list>button{margin-top:var(--space-2)}
 .fault select{width:auto;margin:0}
 .fault strong{overflow-wrap:anywhere}
 .fault pre{overflow:auto;max-height:260px;margin:4px 0 0;padding:var(--space-3);border-radius:var(--round);background:var(--sunken);font-size:12px}

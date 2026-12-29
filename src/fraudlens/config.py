@@ -99,6 +99,12 @@ class Settings(BaseSettings):
     trust_proxy_headers: bool = False
     client_ip_header: str = Field(default="x-forwarded-for", pattern=r"^[A-Za-z0-9-]+$")
     trusted_proxy_hops: int = Field(default=1, ge=1)
+    # FL-104 (ADR-0042): a second gate before the admin routes (audit trail, errors, dead
+    # letters, flags), open by default. Addresses or CIDR ranges they answer to, comma
+    # separated: behind a proxy this needs trust_proxy_headers. And whether they need a
+    # session opened with a one-time code. Emptying a variable opens its gate again.
+    admin_networks: str = ""
+    admin_second_factor: bool = False
     # Serve /metrics without a key even when auth_required is on.
     public_metrics: bool = False
     max_body_bytes: int = Field(default=64 * 1024, ge=1024)

@@ -482,13 +482,13 @@ def _add_problem_handlers(app: FastAPI) -> None:
     @app.exception_handler(AccessDeniedError)
     async def denied(request: Request, error: AccessDeniedError) -> Response:
         metrics = request.app.state.metrics
-        metrics.denied.labels(error.slug).inc()
+        metrics.denied.labels(error.reason).inc()
         if error.audited:
             request.app.state.audit_record(
                 {
                     "action": "access_denied",
                     "actor": error.actor,
-                    "reason": error.slug,
+                    "reason": error.reason,
                     "status": error.status,
                     "client": error.client,
                     "path": request.url.path,

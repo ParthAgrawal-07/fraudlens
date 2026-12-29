@@ -18,6 +18,7 @@ from fastapi import Depends, Request
 from fastapi.security import APIKeyHeader, HTTPAuthorizationCredentials, HTTPBearer
 
 from fraudlens.core.access import (
+    ADMIN_PERMISSIONS,
     ANONYMOUS,
     FAILURE_BURST,
     AccessPolicy,
@@ -29,6 +30,15 @@ from fraudlens.core.twostep import SESSION_PREFIX, TwoStep
 from fraudlens.core.webhooks import InvalidSignatureError
 
 log = logging.getLogger("fraudlens.api.security")
+
+#: FL-104: one answer for every sign-in that fails, so it does not tell someone with a copied
+#: key whether the key is right. The audit trail says which part was wrong.
+WRONG_SIGN_IN = "The key or the code is not right. Enter the code your app shows now."
+WRONG_KEY = "The API key is not valid."
+WRONG_KEY_OR_NO_CODE = (
+    "The API key is not valid, or it also needs a one-time code: open a session with "
+    "POST /v1/sessions."
+)
 
 _bearer = HTTPBearer(auto_error=False, description="An API key: Bearer flk_...")
 _header = APIKeyHeader(name="X-API-Key", auto_error=False, description="An API key.")
@@ -50,6 +60,7 @@ class AccessDeniedError(Exception):
         audited: bool = False,
         actor: str | None = None,
         client: str | None = None,
+        reason: str | None = None,
     ) -> None:
         super().__init__(detail)
         self.status = status
@@ -61,6 +72,8 @@ class AccessDeniedError(Exception):
         self.audited = audited
         self.actor = actor
         self.client = client
+        # FL-104: what our own records say, when the caller is told less.
+        self.reason = reason or slug
 
 
 def local_limiters(policy: AccessPolicy) -> Limiters:
@@ -121,9 +134,39 @@ class Guard:
                     actor=principal.key_id,
                     client=self.client(request),
                 )
+            if permission in ADMIN_PERMISSIONS:
+                self._admin_gate(request, principal)
             bucket = f"key:{principal.key_id}" if principal.authenticated else None
             self._spend(bucket or f"ip:{self.client(request)}")
             request.state.principal = principal
+            return principal
+
+        return check
+
+    def _admin_gate(self, request: Request, principal: Principal) -> None:
+        """FL-104: a second gate before the admin routes, for a key that was copied."""
+        address = self.client(request)
+        if not self.policy.admits_admin(address):
+            why = "admin-network", "The admin routes do not answer to this network."
+        elif self.policy.admin_second_factor and session_token(request) is None:
+            why = "admin-code", "The admin routes need a session opened with a one-time code."
+        else:
+            return
+        raise AccessDeniedError(
+            403, why[0], "Forbidden", why[1], audited=True, actor=principal.key_id, client=address
+        )
+
+    def signed_in(self) -> Callable[..., Principal]:
+        """A dependency for what any key may ask about itself."""
+
+        def check(
+            request: Request,
+            bearer: HTTPAuthorizationCredentials | None = Depends(_bearer),  # noqa: B008
+            api_key: str | None = Depends(_header),
+        ) -> Principal:
+            principal = self._authenticate(request, bearer, api_key)
+            known = principal.authenticated
+            self._spend(f"key:{principal.key_id}" if known else f"ip:{self.client(request)}")
             return principal
 
         return check
@@ -161,24 +204,17 @@ class Guard:
         address, attempts = self.client(request), f"code:{principal.key_id}"
         if self.failures.blocked(attempts):
             raise _too_many("too-many-codes", 60.0, "Too many wrong codes for this key; wait.")
-        token = self.two_step.open(principal, code)
+        device = describe_device(request.headers.get("user-agent", ""))
+        token = self.two_step.open(principal, code, device=device, client=address)
         if token is None:
             self.failures.hit(attempts)
             self.failures.hit(address)
-            raise AccessDeniedError(
-                401,
-                "wrong-code",
-                "Unauthorized",
-                "The code is wrong or was already used. Enter the one the app shows now.",
-                audited=True,
-                actor=principal.key_id,
-                client=address,
-            )
+            raise _wrong_sign_in(address, "wrong-code", principal.key_id)
         return token, self.two_step.ttl_s
 
     def close_session(self, request: Request) -> None:
-        scheme, _, token = request.headers.get("authorization", "").partition(" ")
-        if self.two_step and scheme.lower() == "bearer" and token.startswith(SESSION_PREFIX):
+        token = session_token(request)
+        if self.two_step and token:
             self.two_step.close(token)
 
     def check_signature(self, request: Request, verify: Callable[[], None]) -> None:
@@ -240,24 +276,29 @@ class Guard:
         if principal is None:
             self.failures.hit(address)
             log.warning("invalid API key", extra={"client": address, "path": request.url.path})
-            raise AccessDeniedError(
-                401,
-                "unauthorized",
-                "Unauthorized",
-                "The API key is not valid.",
-                {"WWW-Authenticate": 'Bearer realm="fraudlens", error="invalid_token"'},
-                audited=True,
-                client=address,
-            )
+            if opening:
+                raise _wrong_sign_in(address, "wrong-key")
+            raise self._refused_key(address, "unauthorized", audited=True)
         if not opening and self.two_step and self.two_step.covers(principal):
-            raise AccessDeniedError(
-                401,
-                "second-factor-required",
-                "Unauthorized",
-                "This key also needs a one-time code: open a session with POST /v1/sessions.",
-                {"WWW-Authenticate": 'Bearer realm="fraudlens", error="insufficient_scope"'},
-            )
+            # Counted like a wrong key, or the count would tell the two apart.
+            self.failures.hit(address)
+            raise self._refused_key(address, "second-factor-required")
         return principal
+
+    def _refused_key(
+        self, address: str, reason: str, *, audited: bool = False
+    ) -> AccessDeniedError:
+        """One answer for a wrong key and for a right one without its code (FL-104)."""
+        return AccessDeniedError(
+            401,
+            "key-or-code" if self.two_step else "unauthorized",
+            "Unauthorized",
+            WRONG_KEY_OR_NO_CODE if self.two_step else WRONG_KEY,
+            {"WWW-Authenticate": 'Bearer realm="fraudlens", error="invalid_token"'},
+            audited=audited,
+            client=address,
+            reason=reason,
+        )
 
     def spend_by_address(self, request: Request) -> None:
         """The rate limit for a route that asks for no key."""
@@ -274,6 +315,51 @@ class Guard:
                 "The rate limit for this client is spent; retry after the given seconds.",
                 limit=decision.limit,
             )
+
+
+def session_token(request: Request) -> str | None:
+    """The session a request was sent with, or None when it came with a key or nothing."""
+    scheme, _, token = request.headers.get("authorization", "").partition(" ")
+    return token if scheme.lower() == "bearer" and token.startswith(SESSION_PREFIX) else None
+
+
+_BROWSERS = (("Edg", "Edge"), ("OPR/", "Opera"), ("Firefox/", "Firefox"), ("Chrome/", "Chrome"))
+_SYSTEMS = (
+    ("iPhone", "iPhone"),
+    ("iPad", "iPad"),
+    ("Android", "Android"),
+    ("Windows", "Windows"),
+    ("Mac OS X", "Mac"),
+    ("CrOS", "ChromeOS"),
+    ("Linux", "Linux"),
+)
+
+
+def describe_device(agent: str) -> str:
+    """``Chrome on Windows``: enough of a User-Agent for its owner to know the device."""
+
+    def first(names: tuple[tuple[str, str], ...]) -> str:
+        return next((name for mark, name in names if mark in agent), "")
+
+    browser = first(_BROWSERS) or ("Safari" if "Safari/" in agent else "")
+    system = first(_SYSTEMS)
+    if browser and system:
+        return f"{browser} on {system}"
+    program = agent.split("/", 1)[0].strip()[:40]
+    return browser or system or (program if program.isprintable() else "") or "Unknown device"
+
+
+def _wrong_sign_in(client: str, reason: str, actor: str | None = None) -> AccessDeniedError:
+    return AccessDeniedError(
+        401,
+        "sign-in-failed",
+        "Unauthorized",
+        WRONG_SIGN_IN,
+        audited=True,
+        actor=actor,
+        client=client,
+        reason=reason,
+    )
 
 
 def _too_many(

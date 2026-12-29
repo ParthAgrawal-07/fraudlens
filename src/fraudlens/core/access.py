@@ -16,6 +16,17 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 
+Network = ipaddress.IPv4Network | ipaddress.IPv6Network
+
+
+def parse_networks(spec: str) -> tuple[Network, ...]:
+    """Read addresses and CIDR ranges separated by commas or new lines (FL-104)."""
+    entries = [part.strip() for part in re.split(r"[,\n]", spec) if part.strip()]
+    try:
+        return tuple(ipaddress.ip_network(entry) for entry in entries)
+    except ValueError as error:
+        raise ValueError(f"FRAUDLENS_ADMIN_NETWORKS: {error}") from None
+
 
 class Permission(StrEnum):
     SCORE = "score"  # POST /v1/score
@@ -41,6 +52,10 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
     Role.MONITOR: frozenset({Permission.METRICS}),
     Role.ADMIN: frozenset(Permission),
 }
+
+#: FL-104: what only an administrator does: the audit trail, errors, dead letters and flags.
+#: Metrics are not among them, because a monitor reads those from its own address.
+ADMIN_PERMISSIONS = frozenset({Permission.AUDIT, Permission.CONFIGURE})
 
 #: Key ids are logged and used as rate-limit buckets, so they are short and plain.
 KEY_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
@@ -180,6 +195,10 @@ class AccessPolicy:
     client_ip_header: str = "x-forwarded-for"
     trusted_proxy_hops: int = 1
     public_metrics: bool = False
+    #: FL-104: the only networks the admin routes answer to; empty is every address.
+    admin_networks: tuple[Network, ...] = ()
+    #: FL-104: the admin routes need a session opened with a one-time code, not a key alone.
+    admin_second_factor: bool = False
 
     def __post_init__(self) -> None:
         if self.required and not len(self.keyring):
@@ -189,6 +208,17 @@ class AccessPolicy:
             raise ValueError("rate limits must be positive (rate_per_minute 0 turns it off)")
         if self.trusted_proxy_hops < 1:
             raise ValueError("trusted_proxy_hops must be at least 1")
+
+    def admits_admin(self, address: str) -> bool:
+        """Whether the admin routes answer to ``address``."""
+        if not self.admin_networks:
+            return True
+        try:
+            found = ipaddress.ip_address(address)
+        except ValueError:
+            return False
+        mapped = getattr(found, "ipv4_mapped", None)
+        return any((mapped or found) in network for network in self.admin_networks)
 
     def forwarded_client(self, values: Sequence[str]) -> str | None:
         """The client address in ``client_ip_header``'s values, or None if there is none to

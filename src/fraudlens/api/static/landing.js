@@ -143,7 +143,7 @@ function problem(response, data) {
     if (input) fieldError(el(input), error.msg + ".");
   }
   if (response.status === 401 && !el("key-field").hidden) {
-    const words = {"second-factor-required": "This key also needs a code. Sign in on the dashboard in this tab, then leave this empty.",
+    const words = {"key-or-code": "This key is not valid, or it also needs a code. For a code, sign in on the dashboard in this tab, then leave this empty.",
       "session-over": "Your session is over. Sign in on the dashboard again."}[(data?.type || "").split("/").pop()];
     fieldError(el("api-key"), words || (el("api-key").value.trim() ? "This key is not valid." : el("api-key").dataset.missing));
   }
