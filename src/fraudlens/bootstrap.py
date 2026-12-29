@@ -175,9 +175,14 @@ def build_cache(
     )
 
 
-def build_limiters(settings: Settings, breaker: CircuitBreaker | None = None) -> Limiters | None:
+def build_limiters(
+    settings: Settings,
+    breaker: CircuitBreaker | None = None,
+    access: AccessPolicy | None = None,
+) -> Limiters | None:
     """FL-90: rate limits counted in Redis for all instances together, each with its own
-    buckets to fall back on; None (``FRAUDLENS_RATE_LIMIT_STORE=memory``) counts per process."""
+    buckets to fall back on; None (``FRAUDLENS_RATE_LIMIT_STORE=memory``) counts per process.
+    ``access`` names the keys with a limit of their own (FL-106)."""
     if settings.rate_limit_store == "memory":
         return None
     # No retries: a limit is not worth waiting for, and the fallback is ready.
@@ -201,6 +206,10 @@ def build_limiters(settings: Settings, breaker: CircuitBreaker | None = None) ->
     return Limiters(
         requests=shared("requests", rate, settings.rate_limit_burst) if rate > 0 else None,
         failures=shared("failures", settings.auth_failures_per_minute, FAILURE_BURST),
+        own={
+            key_id: shared("requests", *limit)
+            for key_id, limit in (access.own_limits() if access else {}).items()
+        },
     )
 
 
@@ -416,7 +425,8 @@ def build_app(settings: Settings | None = None) -> FastAPI:
         tracer=build_tracer(resolved),
         cache=build_cache(resolved, build_breaker(resolved, "cache"), redis),
         trends_cache_s=resolved.trends_cache_seconds,
-        limiters=build_limiters(resolved, build_breaker(resolved, "rate limits")),
+        limiters=build_limiters(resolved, build_breaker(resolved, "rate limits"), access),
+        dashboard_requests=resolved.dashboard_requests,
         asset_cdn=cdn_base(resolved.asset_cdn, resolved.build_sha),
     )
 

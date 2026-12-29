@@ -85,6 +85,7 @@ def local_limiters(policy: AccessPolicy) -> Limiters:
             else None
         ),
         failures=TokenBucketLimiter(policy.auth_failures_per_minute, FAILURE_BURST),
+        own={k: TokenBucketLimiter(*limit) for k, limit in policy.own_limits().items()},
     )
 
 
@@ -103,6 +104,7 @@ class Guard:
         chosen = limiters or local_limiters(policy)
         self.limiter = chosen.requests
         self.failures = chosen.failures
+        self.own = chosen.own
 
     def client(self, request: Request) -> str:
         if self.policy.trust_proxy_headers:
@@ -305,9 +307,10 @@ class Guard:
         self._spend(f"ip:{self.client(request)}")
 
     def _spend(self, bucket: str) -> None:
-        if self.limiter is None:
+        limiter = self.own.get(bucket.removeprefix("key:"), self.limiter)
+        if limiter is None:
             return
-        decision = self.limiter.hit(bucket)
+        decision = limiter.hit(bucket)
         if not decision.allowed:
             raise _too_many(
                 "rate-limited",

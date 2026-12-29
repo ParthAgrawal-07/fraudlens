@@ -13,8 +13,8 @@ import logging
 import threading
 import time
 from collections import OrderedDict
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
 from typing import Protocol
 
 from fraudlens.core.features.online import FeatureStoreUnavailableError
@@ -44,6 +44,7 @@ class RateLimiter(Protocol):
 class Limiters:
     requests: RateLimiter | None  # per key or client address; None: no limit
     failures: RateLimiter  # wrong API keys, per client address
+    own: Mapping[str, RateLimiter] = field(default_factory=dict)  # FL-106: per key id
 
 
 class TokenBucketLimiter:

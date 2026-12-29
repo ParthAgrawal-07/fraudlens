@@ -33,17 +33,19 @@ from fraudlens.api.dead_letters import add_dead_letter_routes
 from fraudlens.api.errors import ErrorCollector, add_error_routes
 from fraudlens.api.flags import add_flag_routes
 from fraudlens.api.idempotency import IdempotencyKey, Idempotent
-from fraudlens.api.investigation import StreamCursor, TrendsCache, add_investigation_routes
+from fraudlens.api.investigation import StreamCursor, add_investigation_routes
 from fraudlens.api.landing import landing_page
 from fraudlens.api.metrics import ApiMetrics
 from fraudlens.api.middleware import (
     BodyLimitMiddleware,
+    DashboardLaneMiddleware,
     RequestCapMiddleware,
     RequestContextMiddleware,
     RequestTimeoutMiddleware,
 )
 from fraudlens.api.outbox import Records
 from fraudlens.api.problems import problem
+from fraudlens.api.refresh import OnceCache
 from fraudlens.api.schemas import (
     AuditCheckOut,
     AuditOut,
@@ -96,6 +98,8 @@ MAX_BODY_BYTES = 64 * 1024
 AUDIT_SCAN = 10_000
 #: FL-100: the most requests worked on at a time: 40 on a thread, the others waiting for one.
 MAX_REQUESTS = 100
+#: FL-106: the most of them that may be the dashboard's and the admins'.
+DASHBOARD_REQUESTS = 12
 
 
 @dataclass(frozen=True, slots=True)
@@ -156,6 +160,7 @@ def create_app(
     access: AccessPolicy | None = None,
     max_body_bytes: int = MAX_BODY_BYTES,
     max_requests: int = MAX_REQUESTS,
+    dashboard_requests: int = DASHBOARD_REQUESTS,
     audit: AuditLog | None = None,
     cases: CaseStore | None = None,
     build: str | None = None,
@@ -184,6 +189,7 @@ def create_app(
     keeps unexpected errors; without it they are only logged and counted. ``flags`` (FL-97)
     are the switches an admin can turn, the same object the scoring service reads.
     ``max_requests`` (FL-100) is the most requests worked on at a time; 0 sets no limit.
+    ``dashboard_requests`` (FL-106) is how many of them may be other than payments.
     ``dead_letters`` (FL-101) keep the score and audit records their store refused."""
     switches = flags or FeatureFlags(catalogue(webhooks=webhooks is not None))
     metrics = ApiMetrics()
@@ -230,6 +236,10 @@ def create_app(
     if max_requests:
         app.add_middleware(
             RequestCapMiddleware, limit=max_requests, on_refusal=metrics.overloaded.inc
+        )
+    if dashboard_requests:
+        app.add_middleware(
+            DashboardLaneMiddleware, limit=dashboard_requests, on_refusal=metrics.overloaded.inc
         )
     app.add_middleware(BodyLimitMiddleware, max_bytes=max_body_bytes, timeout_s=timeouts.body)
     app.add_middleware(RequestTimeoutMiddleware, seconds=timeouts.request)
@@ -310,7 +320,7 @@ def create_app(
     add_dead_letter_routes(app, guard, records)
     add_webhook_route(app, guard, webhooks, once, record_label)
     add_investigation_routes(
-        app, guard, cases, audit_record, once, trends_cache=TrendsCache(cache, trends_cache_s)
+        app, guard, cases, audit_record, once, trends_cache=OnceCache(cache, trends_cache_s)
     )
 
     _add_pages(app, guard, asset_cdn)

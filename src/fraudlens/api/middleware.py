@@ -347,6 +347,60 @@ class RequestCapMiddleware:
             self.running -= 1
 
 
+class DashboardLaneMiddleware:
+    """FL-106: payments first. At most ``limit`` requests of the dashboard and the admins are
+    worked on at a time, and the next ones wait for one of those to end.
+
+    All routes share 40 threads. Scoring takes milliseconds, a trend over 50,000 scores takes
+    seconds, so a few open dashboards could hold every thread while payments wait. Waiting
+    here holds no thread and no place in the cap. Whoever waits longer than ``patience_s``, or
+    finds ``4 * limit`` waiting, gets 503 with ``Retry-After``, and the pages ask again.
+    """
+
+    #: What people look at; all else (scores, labels, webhooks, pages) is not held up.
+    PATHS = ("/v1/transactions", "/v1/trends", "/v1/cases", "/v1/audit", "/v1/errors")
+
+    def __init__(
+        self, app: ASGIApp, limit: int, on_refusal: Callable[[], None], patience_s: float = 5.0
+    ) -> None:
+        if limit < 1:
+            raise ValueError("limit must be at least 1")
+        self.app = app
+        self.limit = limit
+        self.on_refusal = on_refusal
+        self.patience_s = patience_s
+        self.waiting = 0
+        self._places = asyncio.Semaphore(limit)
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or not scope.get("path", "").startswith(self.PATHS):
+            await self.app(scope, receive, send)
+            return
+        if not await self._enter():
+            self.on_refusal()
+            detail = "Many dashboard requests are being worked on. Nothing was done; try again."
+            refusal = _scoped_problem(scope, "overloaded", "Service Unavailable", detail)
+            await _send_problem(send, 503, refusal, [(b"retry-after", b"1")])
+            return
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            self._places.release()
+
+    async def _enter(self) -> bool:
+        if self.waiting >= 4 * self.limit:
+            return False
+        self.waiting += 1
+        try:
+            async with asyncio.timeout(self.patience_s):
+                await self._places.acquire()
+        except TimeoutError:
+            return False
+        finally:
+            self.waiting -= 1
+        return True
+
+
 def _content_length(scope: Scope) -> int | None:
     for name, value in scope.get("headers", []):
         if name == b"content-length":
