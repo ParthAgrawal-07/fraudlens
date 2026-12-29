@@ -18,6 +18,8 @@ from typing import Any
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from fraudlens.api.context import REQUEST_ID, TRACE_ID
+from fraudlens.api.csp import HEADER as POLICY
+from fraudlens.api.csp import NOTHING
 from fraudlens.api.metrics import ApiMetrics
 from fraudlens.api.problems import MEDIA_TYPE
 from fraudlens.core.ports import RequestSpan, Tracer
@@ -31,7 +33,11 @@ SECURITY_HEADERS: list[tuple[bytes, bytes]] = [
     (b"x-content-type-options", b"nosniff"),
     (b"x-frame-options", b"DENY"),
     (b"referrer-policy", b"no-referrer"),
+    # FL-99: a browser that was here once asks for https by itself for a year. Browsers ignore
+    # this over plain http, so a local run is not affected.
+    (b"strict-transport-security", b"max-age=31536000"),
 ]
+_POLICY = POLICY.lower().encode()
 
 #: FL-86: probes and scrapes are not traced; they would drown the requests that matter.
 UNTRACED = frozenset({"/health", "/ready", "/metrics"})
@@ -78,6 +84,8 @@ class RequestContextMiddleware:
                 headers = list(message.get("headers", []))
                 headers.append((HEADER.encode(), request_id.encode()))
                 headers.extend(SECURITY_HEADERS)
+                if not any(name.lower() == _POLICY for name, _ in headers):
+                    headers.append((_POLICY, NOTHING.encode()))
                 message = {**message, "headers": headers}
             await send(message)
 

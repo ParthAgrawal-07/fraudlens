@@ -453,6 +453,40 @@ def test_a_cdn_in_trouble_does_not_break_a_page(browser: Any, cdn_url: str, trou
     page.close()
 
 
+@pytest.mark.parametrize("path", ["/", "/dashboard"])
+def test_the_security_policy_stops_injected_code_only(
+    browser: Any, open_url: str, path: str
+) -> None:
+    """FL-99: the page itself breaks no rule, and a script put into it does not run."""
+    page = browser.new_page()
+    page.add_init_script(
+        "window.refused = []; addEventListener('securitypolicyviolation',"
+        " e => refused.push(e.effectiveDirective))"
+    )
+    page.goto(open_url + path)
+    page.get_by_role("button", name="Dark mode").click()
+    if path == "/":
+        page.fill("#amount", "1250")
+        page.click("#submit")
+        sync_api.expect(page.locator("#risk")).to_contain_text("%")
+    else:
+        sync_api.expect(page.locator("#cases")).not_to_have_attribute("aria-busy", "true")
+    assert page.evaluate("refused") == []
+    page.evaluate(
+        """() => {
+          const script = document.createElement("script");
+          script.textContent = "window.injected = true";
+          document.body.append(script);
+          const image = "<img src='data:,' onerror='window.injected = true'>";
+          document.body.insertAdjacentHTML("beforeend", image);
+        }"""
+    )
+    page.wait_for_timeout(200)
+    assert page.evaluate("window.injected") is None
+    assert "script-src-elem" in page.evaluate("refused")
+    page.close()
+
+
 # ------------------------------------------- FL-93: dark mode, toasts, field errors, undo
 
 

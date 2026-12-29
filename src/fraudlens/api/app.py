@@ -26,6 +26,8 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from fraudlens.api.assets import OWN, add_asset_route
 from fraudlens.api.compression import CompressionMiddleware
+from fraudlens.api.csp import HEADER as POLICY
+from fraudlens.api.csp import add_docs_routes, page_policy
 from fraudlens.api.dashboard import dashboard_page
 from fraudlens.api.errors import ErrorCollector, add_error_routes
 from fraudlens.api.flags import add_flag_routes
@@ -213,6 +215,8 @@ def create_app(
         version="1",
         summary="Real-time card fraud scoring with reasons.",
         lifespan=_lifespan(service_factory, metrics, collector, tracer),
+        docs_url=None,  # FL-99: served with a security policy by add_docs_routes
+        redoc_url=None,
     )
     app.state.service = None
     app.state.metrics = metrics
@@ -309,30 +313,34 @@ def _add_pages(app: FastAPI, guard: Guard, asset_cdn: str) -> None:
     def home(request: Request) -> HTMLResponse:
         """A small page with a scoring form and curl examples (FL-22)."""
         service: ScoringService | None = request.app.state.service
-        return _page(
-            landing_page(
-                service.model_version if service else None,
-                seeded=bool(service and service.demo_seeded),
-                needs_key=guard.policy.required,
-                cdn=_cdn(request, asset_cdn),
-            )
+        cdn = _cdn(request, asset_cdn)
+        html = landing_page(
+            service.model_version if service else None,
+            seeded=bool(service and service.demo_seeded),
+            needs_key=guard.policy.required,
+            cdn=cdn,
         )
+        return _page(html, cdn)
 
     @app.get("/dashboard", include_in_schema=False, response_class=HTMLResponse)
     def dashboard(request: Request) -> HTMLResponse:
         """The analyst dashboard (FL-75); its data needs an analyst key when auth is on."""
-        return _page(dashboard_page(needs_key=guard.policy.required, cdn=_cdn(request, asset_cdn)))
+        cdn = _cdn(request, asset_cdn)
+        return _page(dashboard_page(needs_key=guard.policy.required, cdn=cdn), cdn)
 
     add_asset_route(app)
+    add_docs_routes(app)
 
 
 def _cdn(request: Request, cdn: str) -> str:
     return "" if request.query_params.get("assets") == OWN else cdn
 
 
-def _page(html: str) -> HTMLResponse:
+def _page(html: str, cdn: str) -> HTMLResponse:
     # The page names its files by content, so it is the one thing to ask for every time.
-    return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
+    return HTMLResponse(
+        html, headers={"Cache-Control": "no-cache", POLICY: page_policy(html, files=cdn)}
+    )
 
 
 def _count_score(metrics: ApiMetrics, result: ScoreResult) -> None:
