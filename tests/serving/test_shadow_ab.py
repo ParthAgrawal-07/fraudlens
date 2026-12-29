@@ -20,6 +20,7 @@ from fraudlens.api.app import create_app
 from fraudlens.bootstrap import build_candidate
 from fraudlens.config import Settings
 from fraudlens.core.abtest import CONTROL, TREATMENT, assign_arm
+from fraudlens.core.flags import CANDIDATE, FeatureFlags, FlagChange, catalogue
 from fraudlens.core.ports import TensorInputs
 from fraudlens.core.scoring import ScoringService
 from fraudlens.core.serving import ServingBundle
@@ -115,6 +116,14 @@ def test_treatment_cards_are_served_by_the_candidate(
             assert result.shadow_probability != pytest.approx(0.987)
         else:
             assert result.shadow_probability == pytest.approx(0.987)
+
+
+def test_the_flag_decides_the_share(bundle: ServingBundle, onnx_model: OnnxModel) -> None:
+    scorer = service(bundle, onnx_model, Constant(0.987, onnx_model.input_names))
+    scorer.flags = FeatureFlags(catalogue(candidate_share=0))
+    assert scorer.score(txn(1, "u1")).arm == CONTROL
+    scorer.flags.set(CANDIDATE, FlagChange(100, "ops", "2026-12-27T10:00:00+00:00"))
+    assert scorer.score(txn(2, "u1", minutes=1)).arm == TREATMENT
 
 
 def test_a_card_stays_in_its_arm(bundle: ServingBundle, onnx_model: OnnxModel) -> None:

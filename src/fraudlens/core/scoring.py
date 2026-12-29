@@ -44,6 +44,7 @@ from fraudlens.core.features.online import (
     FeatureStoreUnavailableError,
 )
 from fraudlens.core.features.online import DuplicateTransactionError as DuplicateTransactionError  # noqa: PLC0414 - public exception
+from fraudlens.core.flags import CANDIDATE, DIRECT_REASONS, FeatureFlags
 from fraudlens.core.occlusion import occlusion_contributions
 from fraudlens.core.policy import StudentPolicy
 from fraudlens.core.ports import Clock, ScoreLog, TensorModel
@@ -105,6 +106,7 @@ class ScoringService:
         ab_salt: str = "fraudlens-ab",
         optimizations: frozenset[str] = frozenset(),
         explanations: str = "surrogate",
+        flags: FeatureFlags | None = None,
     ) -> None:
         missing = [
             name
@@ -125,6 +127,8 @@ class ScoringService:
             raise ValueError(msg)
         #: FL-76: "surrogate" (ADR-0013) or "direct" (occlusion on the served model).
         self.explanations = explanations
+        #: FL-97: where they have a flag for it, they decide instead of the two settings.
+        self.flags = flags or FeatureFlags(())
         self.bundle = bundle
         self.demo_seeded = False
         #: FL-73: called when the feature store reports it lost its data (see ready()).
@@ -263,12 +267,13 @@ class ScoringService:
         encoded = self.encoder.encode(history, event, features, t_us)
         probability = _probability(self.model.predict_tensors(encoded.inputs), self.bundle.policy)
         bands = self.bundle.bands
+        card = _key(event.get("user_key"))
         arm: Arm = CONTROL
         shadow: float | None = None
         model_version = self.model_version
         challenger = self._challenger(encoded.inputs)
         if challenger is not None:
-            arm = assign_arm(_key(event.get("user_key")), self.treatment_share, self.ab_salt)
+            arm = assign_arm(card, self._treatment_share(), self.ab_salt)
             if arm == TREATMENT:
                 probability, shadow = challenger, probability
                 model_version = self.candidate_version
@@ -278,7 +283,8 @@ class ScoringService:
                 shadow = challenger
         predicted = time.perf_counter()
 
-        contributions = self._contributions(encoded)
+        direct = self._explains_directly(card)
+        contributions = self._contributions(encoded, direct=direct)
         reasons = self._reasons({**event, **features, **encoded.row_features}, contributions)
         explained = time.perf_counter()
 
@@ -301,8 +307,7 @@ class ScoringService:
             timings_ms=timings,
             arm=arm,
             shadow_probability=shadow,
-            explanation_model=self.model_version
-            + (" (occlusion)" if self.explanations == "direct" else ""),
+            explanation_model=self.model_version + (" (occlusion)" if direct else ""),
             candidate_failed=self.candidate is not None and challenger is None,
         )
         if self.score_log is not None:
@@ -415,8 +420,16 @@ class ScoringService:
         )
         return {k: v for k, v in event.items() if k in self._columns}
 
-    def _contributions(self, encoded: Any) -> np.ndarray[Any, Any]:
-        if self.explanations == "direct":
+    def _treatment_share(self) -> float:
+        return self.flags.share(CANDIDATE) if CANDIDATE in self.flags else self.treatment_share
+
+    def _explains_directly(self, card: str | None) -> bool:
+        if DIRECT_REASONS in self.flags:
+            return self.flags.on(DIRECT_REASONS, card)
+        return self.explanations == "direct"
+
+    def _contributions(self, encoded: Any, *, direct: bool) -> np.ndarray[Any, Any]:
+        if direct:
             try:
                 return occlusion_contributions(
                     self.model,

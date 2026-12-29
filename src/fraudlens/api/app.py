@@ -28,6 +28,7 @@ from fraudlens.api.assets import OWN, add_asset_route
 from fraudlens.api.compression import CompressionMiddleware
 from fraudlens.api.dashboard import dashboard_page
 from fraudlens.api.errors import ErrorCollector, add_error_routes
+from fraudlens.api.flags import add_flag_routes
 from fraudlens.api.idempotency import IdempotencyKey, Idempotent
 from fraudlens.api.investigation import StreamCursor, TrendsCache, add_investigation_routes
 from fraudlens.api.landing import landing_page
@@ -60,6 +61,7 @@ from fraudlens.core.features import (
     OutOfOrderEventError,
     UnknownTransactionError,
 )
+from fraudlens.core.flags import FeatureFlags, catalogue
 from fraudlens.core.idempotency import (
     IdempotencyInProgressError,
     IdempotencyKeyReusedError,
@@ -158,6 +160,7 @@ def create_app(
     two_step: TwoStep | None = None,
     webhooks: WebhookVerifier | None = None,
     errors: ErrorTracker | None = None,
+    flags: FeatureFlags | None = None,
 ) -> FastAPI:
     """The API. ``access`` (FL-72) sets authentication, roles and rate limits; None, as in
     most tests, is open access with no limit. ``audit`` (FL-73) records labels and refused
@@ -168,7 +171,9 @@ def create_app(
     ``asset_cdn`` (FL-92) is the CDN folder with this build's page files.
     ``two_step`` (FL-94) makes some keys need a one-time code. ``webhooks`` (FL-95)
     checks the signature of chargeback webhooks; None turns them off. ``errors`` (FL-96)
-    keeps unexpected errors; without it they are only logged and counted."""
+    keeps unexpected errors; without it they are only logged and counted. ``flags`` (FL-97)
+    are the switches an admin can turn, the same object the scoring service reads."""
+    switches = flags or FeatureFlags(catalogue(webhooks=webhooks is not None))
     metrics = ApiMetrics()
     collector = ErrorCollector(errors, metrics, build or "")
     once = Idempotent(idempotency, metrics)
@@ -285,6 +290,21 @@ def create_app(
 
         return once.run(idempotency_key, request, principal, body, work)
 
+    _add_ops_routes(app, guard, metrics, build)
+    _add_audit_route(app, guard, audit)
+    add_session_routes(app, guard, audit_record)
+    add_error_routes(app, guard, collector, audit_record, switches)
+    add_flag_routes(app, guard, switches, audit_record)
+    add_webhook_route(app, guard, webhooks, once, record_label)
+    add_investigation_routes(
+        app, guard, cases, audit_record, once, trends_cache=TrendsCache(cache, trends_cache_s)
+    )
+
+    _add_pages(app, guard, asset_cdn)
+    return app
+
+
+def _add_pages(app: FastAPI, guard: Guard, asset_cdn: str) -> None:
     @app.get("/", include_in_schema=False, response_class=HTMLResponse)
     def home(request: Request) -> HTMLResponse:
         """A small page with a scoring form and curl examples (FL-22)."""
@@ -298,22 +318,12 @@ def create_app(
             )
         )
 
-    _add_ops_routes(app, guard, metrics, build)
-    _add_audit_route(app, guard, audit)
-    add_session_routes(app, guard, audit_record)
-    add_error_routes(app, guard, collector, audit_record)
-    add_webhook_route(app, guard, webhooks, once, record_label)
-    add_investigation_routes(
-        app, guard, cases, audit_record, once, trends_cache=TrendsCache(cache, trends_cache_s)
-    )
-
     @app.get("/dashboard", include_in_schema=False, response_class=HTMLResponse)
     def dashboard(request: Request) -> HTMLResponse:
         """The analyst dashboard (FL-75); its data needs an analyst key when auth is on."""
         return _page(dashboard_page(needs_key=guard.policy.required, cdn=_cdn(request, asset_cdn)))
 
     add_asset_route(app)
-    return app
 
 
 def _cdn(request: Request, cdn: str) -> str:

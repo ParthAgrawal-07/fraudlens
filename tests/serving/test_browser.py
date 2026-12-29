@@ -23,12 +23,14 @@ import uvicorn
 from fraudlens.adapters.redis_audit_log import RedisAuditLog
 from fraudlens.adapters.redis_cases import RedisCaseStore
 from fraudlens.adapters.redis_errors import RedisErrorTracker
+from fraudlens.adapters.redis_flags import RedisFlagStore
 from fraudlens.adapters.redis_idempotency import RedisIdempotencyStore
 from fraudlens.adapters.redis_score_log import RedisScoreLog
 from fraudlens.adapters.redis_sessions import RedisSessionStore
 from fraudlens.api.app import create_app
 from fraudlens.api.assets import ASSETS
 from fraudlens.core.access import AccessPolicy, KeyRing, generate_key, hash_key
+from fraudlens.core.flags import DIRECT_REASONS, FeatureFlags, catalogue
 from fraudlens.core.scoring import ScoringService
 from fraudlens.core.twostep import TwoStep, code_at, new_secret
 from tests.serving.conftest import ServiceFactory
@@ -677,4 +679,27 @@ def test_a_script_error_reaches_the_admins_list(browser: Any, make_service: Serv
         sync_api.expect(errors).to_contain_text("TypeError")
         errors.get_by_role("button", name="Mark as fixed").first.click()
         sync_api.expect(errors.locator(".fault")).to_have_count(1)
+        page.close()
+
+
+def test_an_admin_turns_a_feature_flag_and_undoes_it(
+    browser: Any, make_service: ServiceFactory
+) -> None:
+    redis = fakeredis.FakeRedis(decode_responses=True)
+    flags = FeatureFlags(catalogue(direct_reasons=False), RedisFlagStore(redis, "t"))
+    app = create_app(_factory(make_service), cases=RedisCaseStore(redis, "t"), flags=flags)
+    for url in _serve(app):
+        page = browser.new_page()
+        page.goto(url + "/dashboard")
+        page.locator("#flags summary").click()
+        choice = page.get_by_label(DIRECT_REASONS)
+        sync_api.expect(choice).to_have_value("0")
+        choice.select_option("25")
+        sync_api.expect(page.locator("#flag-list")).to_contain_text("Default: Off")
+        assert flags.share(DIRECT_REASONS) == 0.25
+
+        page.get_by_role("button", name="Undo").click()
+        sync_api.expect(page.get_by_role("button", name="Back to the default")).to_have_count(0)
+        sync_api.expect(choice).to_have_value("0")
+        assert flags.change(DIRECT_REASONS) is None
         page.close()

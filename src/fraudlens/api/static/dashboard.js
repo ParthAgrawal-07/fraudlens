@@ -571,7 +571,63 @@ function fault(e) {
   return node;
 }
 
+// ---------------------------------------------------------------- feature flags, for admins (FL-97)
+
+async function loadFlags() {
+  const list = el("flag-list");
+  if (needsKey()) { list.replaceChildren(message("Enter your API key", "Flags need the admin role.")); return; }
+  try {
+    const data = await api("/v1/flags");
+    list.replaceChildren(...data.flags.map(flagRow));
+  } catch (error) {
+    list.replaceChildren(message("This did not load", error.message + " ", button("Try again", loadFlags)));
+  }
+}
+
+const STEPS = [0, 1, 5, 10, 25, 50, 75, 100];
+const share = p => p === 0 ? "Off" : p === 100 ? "On" : "On for " + p + "% of cards";
+
+function flagRow(flag) {
+  const node = document.createElement("div");
+  node.className = "fault";
+  const head = document.createElement("div");
+  head.className = "line";
+  const label = text("label", flag.name);
+  const choice = document.createElement("select");
+  choice.id = label.htmlFor = "flag-" + flag.name;
+  const steps = flag.gradual ? STEPS : [0, 100];
+  for (const p of [...new Set([...steps, flag.percentage])].sort((a, b) => a - b)) {
+    choice.add(new Option(share(p), p, false, p === flag.percentage));
+  }
+  /** Turn it and draw what the server answers, or put the choice back. */
+  const turn = async (method, body, undo) => {
+    choice.disabled = true;
+    try {
+      const next = await api("/v1/flags/" + flag.name, {method, body: body && JSON.stringify(body)});
+      const row = flagRow(next);
+      node.replaceWith(row);
+      const back = flag.changed_by
+        ? () => row.turn("PUT", {percentage: flag.percentage}) : () => row.turn("DELETE");
+      toast(flag.name + ": " + share(next.percentage), {id: "flag", undo: undo ? back : null});
+    } catch { /* the toast explains it */
+      choice.value = flag.percentage;
+      choice.disabled = false;
+    }
+  };
+  node.turn = turn;
+  choice.addEventListener("change", () => turn("PUT", {percentage: Number(choice.value)}, true));
+  head.append(label, choice);
+  const by = flag.changed_by
+    ? " Changed by " + flag.changed_by + ", " + fmtTime(flag.changed_at) + ". Default: " + share(flag.default) + ". " : "";
+  const about = text("span", flag.description + by, "small");
+  if (by) about.append(button("Back to the default", () => turn("DELETE", null, true)));
+  node.append(head, about);
+  return node;
+}
+
 // ---------------------------------------------------------------- events
+
+el("flags").addEventListener("toggle", () => { if (el("flags").open) loadFlags(); });
 
 el("errors").addEventListener("toggle", () => { if (el("errors").open) loadErrors(); });
 

@@ -35,6 +35,7 @@ summary h2{margin:0}
 details[open] summary{margin-bottom:8px}
 .fault{border-top:1px solid var(--edge);padding:12px 0;display:grid;gap:4px}
 .fault .line{align-items:baseline;flex-wrap:nowrap}
+.fault select{width:auto;margin:0}
 .fault strong{overflow-wrap:anywhere}
 .fault pre{overflow:auto;max-height:260px;margin:4px 0 0;padding:12px;border-radius:8px;background:var(--sunken);font-size:12px}
 .code{display:flex;gap:10px;align-items:start}
