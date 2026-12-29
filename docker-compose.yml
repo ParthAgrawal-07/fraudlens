@@ -6,7 +6,7 @@
 #   make monitoring    # docker compose --profile monitoring up --build -d
 services:
   redis:
-    image: redis:7-alpine
+    image: redis:8-alpine
     command: ["redis-server", "--save", "60", "1000", "--appendonly", "yes"]
     volumes:
       - redis-data:/data
@@ -47,7 +47,7 @@ services:
   # FL-87: a snapshot of Redis at start and then once a day into ./backups on this machine,
   # one file per weekday. Restore one with: make restore BACKUP=backups/fraudlens-fri.rdb
   backup:
-    image: redis:7-alpine
+    image: redis:8-alpine
     environment:
       REDIS_URL: redis://redis:6379/0
       BACKUP_DIR: /backups
