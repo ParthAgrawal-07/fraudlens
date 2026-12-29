@@ -40,7 +40,7 @@ train = [
     "torch>=2.9",
 ]
 dev = [
-    "fakeredis[lua]>=2.41.0",
+    "fakeredis[lua]>=2.42.0",
     "httpx>=0.28",
     "hypothesis>=6.120",
     "import-linter>=2.3",
