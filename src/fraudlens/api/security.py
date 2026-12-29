@@ -26,6 +26,7 @@ from fraudlens.core.access import (
 )
 from fraudlens.core.ratelimit import Limiters, TokenBucketLimiter
 from fraudlens.core.twostep import SESSION_PREFIX, TwoStep
+from fraudlens.core.webhooks import InvalidSignatureError
 
 log = logging.getLogger("fraudlens.api.security")
 
@@ -179,6 +180,22 @@ class Guard:
         scheme, _, token = request.headers.get("authorization", "").partition(" ")
         if self.two_step and scheme.lower() == "bearer" and token.startswith(SESSION_PREFIX):
             self.two_step.close(token)
+
+    def check_signature(self, request: Request, verify: Callable[[], None]) -> None:
+        """FL-95: run a webhook's signature check with the limits that wrong keys have."""
+        address = self.client(request)
+        if self.failures.blocked(address):
+            raise _too_many(
+                "too-many-failed-keys", 60.0, "Too many requests that were not signed; wait."
+            )
+        try:
+            verify()
+        except InvalidSignatureError as error:
+            self.failures.hit(address)
+            raise AccessDeniedError(
+                401, "invalid-signature", "Unauthorized", str(error), audited=True, client=address
+            ) from error
+        self._spend("key:webhook")
 
     def _resume(self, token: str) -> Principal:
         principal = self.two_step.resume(token) if self.two_step else None

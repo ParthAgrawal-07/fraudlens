@@ -42,6 +42,7 @@ from fraudlens.core.scoring import ScoringService
 from fraudlens.core.serving import ServingBundle
 from fraudlens.core.twostep import TwoStep, parse_secrets
 from fraudlens.core.versioning import file_sha256
+from fraudlens.core.webhooks import WebhookVerifier
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
@@ -364,6 +365,7 @@ def build_app(settings: Settings | None = None) -> FastAPI:
         lambda: start_scoring_service(resolved, redis),
         access=access,
         two_step=build_two_step(resolved, access, redis),
+        webhooks=WebhookVerifier.parse(resolved.webhook_secrets.get_secret_value()),
         max_body_bytes=resolved.max_body_bytes,
         audit=build_audit_log(resolved, records, redis),
         cases=build_case_store(resolved, records, redis),

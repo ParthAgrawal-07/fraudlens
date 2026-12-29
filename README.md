@@ -201,6 +201,7 @@ the real-data numbers are still to be filled.
 | [0032](docs/adr/0032-several-instances-behind-a-load-balancer.md) | Several API instances behind a load balancer |
 | [0033](docs/adr/0033-page-files-and-cdn.md) | Page files with content hashes, and a free CDN |
 | [0034](docs/adr/0034-second-factor-for-people.md) | A second factor for the keys people use |
+| [0035](docs/adr/0035-signed-chargeback-webhooks.md) | Signed chargeback webhooks |
 
 ## Testing strategy
 
@@ -465,6 +466,23 @@ make second-factor KEY_ID=alice   # prints the secret for the app and its entry
 export FRAUDLENS_TOTP_SECRETS="alice:<secret>"   # a secret: set it where the keys are set
 curl -s localhost:8000/v1/sessions -H "authorization: Bearer $KEY" \
   -H 'content-type: application/json' -d '{"code": "123456"}'   # -> {"token": "fls_...", ...}
+```
+
+### Chargeback webhooks
+
+A payment provider can report confirmed chargebacks to `POST /v1/webhooks/chargebacks`
+([ADR 0035](docs/adr/0035-signed-chargeback-webhooks.md)). It needs no API key: it signs each
+message the Standard Webhooks way, and anything unsigned, altered or older than 5 minutes gets
+401. The route is off until a secret is set.
+
+```bash
+make webhook-secret                               # for the provider and for us
+export FRAUDLENS_WEBHOOK_SECRETS="whsec_..."
+id=msg_1; at=$(date +%s); body='{"type":"chargeback.resolved","data":{"transaction_id":1,"is_fraud":true,"labelled_at":"2026-12-27T09:00:00Z"}}'
+key=$(printf %s "${FRAUDLENS_WEBHOOK_SECRETS#whsec_}" | base64 -d | od -An -vtx1 | tr -d ' \n')
+sig=$(printf %s "$id.$at.$body" | openssl dgst -sha256 -mac HMAC -macopt hexkey:$key -binary | base64)
+curl -s localhost:8000/v1/webhooks/chargebacks -H 'content-type: application/json' \
+  -H "webhook-id: $id" -H "webhook-timestamp: $at" -H "webhook-signature: v1,$sig" -d "$body"
 ```
 
 ### Analyst dashboard

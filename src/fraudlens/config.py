@@ -84,6 +84,9 @@ class Settings(BaseSettings):
     # session_hours at /v1/sessions and nothing else.
     totp_secrets: SecretStr = SecretStr("")
     session_hours: float = Field(default=8.0, gt=0, le=168)
+    # FL-95 (ADR-0035): secrets a payment provider signs its chargeback webhooks with, comma
+    # separated while one replaces another; empty turns /v1/webhooks/chargebacks off.
+    webhook_secrets: SecretStr = SecretStr("")
     rate_limit_per_minute: float = Field(default=600.0, ge=0)  # per key or address; 0 = off
     rate_limit_burst: int = Field(default=60, ge=1)
     auth_failures_per_minute: float = Field(default=20.0, gt=0)
