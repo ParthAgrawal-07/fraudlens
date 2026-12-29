@@ -17,13 +17,15 @@ from fraudlens.core.ports.models import (
     TensorInputs,
     TensorModel,
 )
-from fraudlens.core.ports.monitoring import AuditLog, ScoreLog
+from fraudlens.core.ports.monitoring import AuditLog, DeadLetter, DeadLetters, ScoreLog
 from fraudlens.core.ports.tracing import RequestSpan, Tracer
 
 __all__ = [
     "AuditLog",
     "Cache",
     "Clock",
+    "DeadLetter",
+    "DeadLetters",
     "FeatureColumns",
     "FeatureStore",
     "FeatureValue",

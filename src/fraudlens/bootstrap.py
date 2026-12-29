@@ -17,6 +17,7 @@ from fraudlens.adapters.redis_audit_log import RedisAuditLog
 from fraudlens.adapters.redis_cache import RedisCache
 from fraudlens.adapters.redis_cases import RedisCaseStore
 from fraudlens.adapters.redis_connection import connect
+from fraudlens.adapters.redis_dead_letters import RedisDeadLetters
 from fraudlens.adapters.redis_errors import RedisErrorTracker
 from fraudlens.adapters.redis_features import RedisOnlineFeatureEngine
 from fraudlens.adapters.redis_flags import RedisFlagStore
@@ -394,6 +395,9 @@ def build_app(settings: Settings | None = None) -> FastAPI:
             redis, resolved.redis_prefix, breaker=build_breaker(resolved, "errors")
         ),
         flags=flags,
+        dead_letters=RedisDeadLetters(
+            redis, resolved.redis_prefix, breaker=build_breaker(resolved, "dead letters")
+        ),
         webhooks=WebhookVerifier.parse(resolved.webhook_secrets.get_secret_value()),
         max_body_bytes=resolved.max_body_bytes,
         max_requests=resolved.max_concurrent_requests,

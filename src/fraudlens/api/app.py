@@ -29,6 +29,7 @@ from fraudlens.api.compression import CompressionMiddleware
 from fraudlens.api.csp import HEADER as POLICY
 from fraudlens.api.csp import add_docs_routes, page_policy
 from fraudlens.api.dashboard import dashboard_page
+from fraudlens.api.dead_letters import add_dead_letter_routes
 from fraudlens.api.errors import ErrorCollector, add_error_routes
 from fraudlens.api.flags import add_flag_routes
 from fraudlens.api.idempotency import IdempotencyKey, Idempotent
@@ -41,6 +42,7 @@ from fraudlens.api.middleware import (
     RequestContextMiddleware,
     RequestTimeoutMiddleware,
 )
+from fraudlens.api.outbox import Records
 from fraudlens.api.problems import problem
 from fraudlens.api.schemas import (
     AuditOut,
@@ -51,7 +53,6 @@ from fraudlens.api.schemas import (
     ScoreOut,
     TransactionIn,
 )
-from fraudlens.api.score_buffer import ScoreBuffer
 from fraudlens.api.security import AccessDeniedError, Guard
 from fraudlens.api.sessions import add_session_routes
 from fraudlens.api.webhooks import add_webhook_route
@@ -71,7 +72,7 @@ from fraudlens.core.idempotency import (
     IdempotencyStore,
 )
 from fraudlens.core.paging import read_page
-from fraudlens.core.ports import AuditLog, Cache, Tracer
+from fraudlens.core.ports import AuditLog, Cache, DeadLetters, Tracer
 from fraudlens.core.ratelimit import Limiters
 from fraudlens.core.scoring import (
     DuplicateTransactionError,
@@ -109,6 +110,7 @@ def _lifespan(
     service_factory: ServiceFactory,
     metrics: ApiMetrics,
     collector: ErrorCollector,
+    records: Records,
     tracer: Tracer | None = None,
 ) -> Callable[[FastAPI], AbstractAsyncContextManager[None]]:
     @asynccontextmanager
@@ -128,14 +130,14 @@ def _lifespan(
             extra={"model_version": service.model_version, "data_version": bundle.data_version},
         )
         sink = getattr(service, "score_log", None)
-        buffer = ScoreBuffer(sink, metrics.dropped.inc) if sink is not None else None
+        buffer = records.start(sink)
         if buffer:
             service.score_log = buffer
         try:
             yield
         finally:
+            records.close()
             if buffer:
-                buffer.close()
                 service.score_log = sink
             service.close()
             app.state.service = None
@@ -167,6 +169,7 @@ def create_app(
     webhooks: WebhookVerifier | None = None,
     errors: ErrorTracker | None = None,
     flags: FeatureFlags | None = None,
+    dead_letters: DeadLetters | None = None,
 ) -> FastAPI:
     """The API. ``access`` (FL-72) sets authentication, roles and rate limits; None, as in
     most tests, is open access with no limit. ``audit`` (FL-73) records labels and refused
@@ -179,21 +182,16 @@ def create_app(
     checks the signature of chargeback webhooks; None turns them off. ``errors`` (FL-96)
     keeps unexpected errors; without it they are only logged and counted. ``flags`` (FL-97)
     are the switches an admin can turn, the same object the scoring service reads.
-    ``max_requests`` (FL-100) is the most requests worked on at a time; 0 sets no limit."""
+    ``max_requests`` (FL-100) is the most requests worked on at a time; 0 sets no limit.
+    ``dead_letters`` (FL-101) keep the score and audit records their store refused."""
     switches = flags or FeatureFlags(catalogue(webhooks=webhooks is not None))
     metrics = ApiMetrics()
     collector = ErrorCollector(errors, metrics, build or "")
     once = Idempotent(idempotency, metrics)
     guard = Guard(access or AccessPolicy(rate_per_minute=0), limiters, two_step)
 
-    def audit_record(entry: dict[str, Any]) -> None:
-        if audit is None:
-            return
-        try:
-            audit.record(entry)
-        except Exception:  # the request already succeeded or failed on its own
-            metrics.audit_failures.inc()
-            log.exception("audit entry not stored", extra={"action": entry.get("action")})
+    records = Records(metrics, audit, dead_letters)
+    audit_record = records.audit_record
 
     def record_label(
         body: LabelIn, request: Request, principal: Principal, source: str | None = None
@@ -219,7 +217,7 @@ def create_app(
         title=title,
         version="1",
         summary="Real-time card fraud scoring with reasons.",
-        lifespan=_lifespan(service_factory, metrics, collector, tracer),
+        lifespan=_lifespan(service_factory, metrics, collector, records, tracer),
         docs_url=None,  # FL-99: served with a security policy by add_docs_routes
         redoc_url=None,
     )
@@ -308,6 +306,7 @@ def create_app(
     add_session_routes(app, guard, audit_record)
     add_error_routes(app, guard, collector, audit_record, switches)
     add_flag_routes(app, guard, switches, audit_record)
+    add_dead_letter_routes(app, guard, records)
     add_webhook_route(app, guard, webhooks, once, record_label)
     add_investigation_routes(
         app, guard, cases, audit_record, once, trends_cache=TrendsCache(cache, trends_cache_s)

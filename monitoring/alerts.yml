@@ -42,6 +42,12 @@ groups:
         labels: {severity: warning}
         annotations:
           summary: "the API has been refusing requests for 5 minutes because it is full"
+      # FL-101: a log entry Redis answered but would not take. GET /v1/dead-letters says why.
+      - alert: FraudLensDeadLetter
+        expr: sum by (kind) (increase(fraudlens_dead_letters_total[10m])) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.kind }} record not stored; see /v1/dead-letters"
       - alert: FraudLensBlockRateJump
         expr: sum(rate(fraudlens_decisions_total{decision="block"}[15m])) / sum(rate(fraudlens_decisions_total[15m])) > 3 * (sum(rate(fraudlens_decisions_total{decision="block"}[1d])) / sum(rate(fraudlens_decisions_total[1d])))
         for: 10m

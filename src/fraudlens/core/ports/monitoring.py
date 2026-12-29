@@ -5,6 +5,7 @@ scores with the training reference. Adapters: Redis Streams in serving.
 """
 
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any, Protocol
 
 
@@ -50,3 +51,26 @@ class AuditLog(Protocol):
         """Up to ``count`` entries older than ``cursor`` (None: from the newest), newest
         first, each with its own cursor (FL-88)."""
         ...
+
+
+@dataclass(frozen=True, slots=True)
+class DeadLetter:
+    """FL-101: a record that could not be stored where it belongs."""
+
+    id: str
+    kind: str  # "score" or "audit"
+    reason: str
+    at: str
+    entry: Mapping[str, Any]
+
+
+class DeadLetters(Protocol):
+    """FL-101: where records go that their store refused, until someone looks."""
+
+    def add(self, kind: str, reason: str, entry: Mapping[str, Any]) -> None: ...
+
+    def recent(self, count: int) -> Sequence[DeadLetter]:
+        """The latest ``count``, newest first."""
+        ...
+
+    def remove(self, letter_id: str) -> None: ...
