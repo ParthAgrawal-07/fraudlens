@@ -75,6 +75,9 @@ follow [Semantic Versioning](https://semver.org/). Each story is a GitHub issue 
 - `POST /v1/webhooks/chargebacks` records labels from a payment provider's webhooks. The
   signature (Standard Webhooks, HMAC-SHA256) and the time are checked before anything else,
   and a message sent twice counts once (`FRAUDLENS_WEBHOOK_SECRETS`, FL-95, ADR-0035).
+- Error tracking without another service: unexpected errors of the API and script errors of
+  its pages are counted together by cause, with traceback, request id and build, in a list for
+  admins (`GET /v1/errors` and the dashboard), and raise an alert (FL-96, ADR-0036).
 
 ### Delivery
 - Continuous deployment: when CI passes on a push to `main`, `deploy.yml` builds the API

@@ -259,6 +259,10 @@ class Guard:
             )
         return principal
 
+    def spend_by_address(self, request: Request) -> None:
+        """The rate limit for a route that asks for no key."""
+        self._spend(f"ip:{self.client(request)}")
+
     def _spend(self, bucket: str) -> None:
         if self.limiter is None:
             return

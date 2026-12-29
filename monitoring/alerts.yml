@@ -29,6 +29,12 @@ groups:
         labels: {severity: critical}
         annotations:
           summary: "more than 1% of /v1/score requests fail"
+      # FL-96: one is enough. GET /v1/errors, or the dashboard, says what it was.
+      - alert: FraudLensUnexpectedError
+        expr: sum by (kind) (increase(fraudlens_errors_total[10m])) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: "unexpected {{ $labels.kind }} error; see /v1/errors"
       - alert: FraudLensBlockRateJump
         expr: sum(rate(fraudlens_decisions_total{decision="block"}[15m])) / sum(rate(fraudlens_decisions_total[15m])) > 3 * (sum(rate(fraudlens_decisions_total{decision="block"}[1d])) / sum(rate(fraudlens_decisions_total[1d])))
         for: 10m

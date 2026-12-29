@@ -91,6 +91,12 @@ __ASSETS__
       </form>
     </div>
   </section>
+
+  <details class="panel" id="errors">
+    <summary><h2>Errors in FraudLens</h2><span class="small">For admins</span></summary>
+    <p class="small">What the API and these pages did not expect, the same error counted once. An error you mark as fixed comes back if it happens again.</p>
+    <div id="error-list" aria-live="polite"></div>
+  </details>
   <p id="status" class="sr-only" role="status" aria-atomic="true"></p>
 </main>
 <div id="toasts"><div id="messages" role="status"></div><div id="alerts" role="alert"></div></div>

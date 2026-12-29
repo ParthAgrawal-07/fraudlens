@@ -89,6 +89,14 @@ class ApiMetrics:
             "Audit entries that could not be stored.",
             registry=self.registry,
         )
+        self.errors = Counter(
+            "fraudlens_errors",
+            "Unexpected errors, in the API (server) or on its pages (browser) (FL-96).",
+            ["kind"],
+            registry=self.registry,
+        )
+        for kind in ("server", "browser"):
+            self.errors.labels(kind)  # shown as 0, so the first error is an increase
         self.idempotency = Counter(
             "fraudlens_idempotency",
             "Requests with a reused Idempotency-Key, by outcome (FL-83).",

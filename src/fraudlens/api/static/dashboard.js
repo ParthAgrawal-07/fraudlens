@@ -530,7 +530,50 @@ async function resolve(resolution) {
   }
 }
 
+// ---------------------------------------------------------------- errors, for admins (FL-96)
+
+async function loadErrors() {
+  const list = el("error-list");
+  if (needsKey()) { list.replaceChildren(message("Enter your API key", "Errors need the admin role.")); return; }
+  let data;
+  try {
+    data = await api("/v1/errors");
+  } catch (error) {
+    list.replaceChildren(message("This did not load", error.message + " ", button("Try again", loadErrors)));
+    return;
+  }
+  list.replaceChildren(...data.errors.map(fault));
+  if (!data.errors.length) list.append(message("No errors", "Nothing unexpected in the last 30 days."));
+}
+
+function fault(e) {
+  const node = document.createElement("div");
+  node.className = "fault";
+  const head = document.createElement("div");
+  head.className = "line";
+  const fixed = button("Mark as fixed", async () => {
+    try {
+      await api("/v1/errors/" + e.fingerprint, {method: "DELETE"});
+      node.remove();
+      toast("Marked as fixed");
+      if (!el("error-list").children.length) loadErrors();
+    } catch { /* the toast explains it */ }
+  });
+  head.append(text("strong", e.type + ": " + e.message), fixed);
+  const build = e.last_build ? " · build " + e.last_build.slice(0, 7) : "";
+  node.append(head, text("span", plural(e.count, "time") + " · last " + fmtTime(e.last_at) + " · first " + fmtTime(e.first_at)
+    + build + (e.where ? " · " + e.where : "") + (e.path ? " · " + e.path : ""), "small"));
+  if (e.trace) {
+    const more = document.createElement("details");
+    more.append(text("summary", "Traceback", "small"), text("pre", e.trace), text("span", "Request ID " + (e.request_id || "none"), "small"));
+    node.append(more);
+  }
+  return node;
+}
+
 // ---------------------------------------------------------------- events
+
+el("errors").addEventListener("toggle", () => { if (el("errors").open) loadErrors(); });
 
 let typing = 0;
 /** Search once typing pauses, not on every key. */
