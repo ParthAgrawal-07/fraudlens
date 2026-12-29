@@ -11,7 +11,7 @@ header{view-transition-name:site-header}
 header .wrap{height:72px}
 h1{font-size:23px;letter-spacing:-1px}
 nav{gap:var(--space-6)}
-#theme{gap:0}
+.icon{gap:0}
 a,button{font:inherit;font-weight:600;cursor:pointer}
 a{color:inherit;text-decoration:none;gap:5px;font-size:14px}
 a:hover,.text:hover{text-decoration:underline;text-underline-offset:4px}

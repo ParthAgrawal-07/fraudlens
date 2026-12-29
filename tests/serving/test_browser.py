@@ -918,3 +918,165 @@ def test_a_reload_comes_back_to_the_same_place(browser: Any, open_url: str) -> N
     sync_api.expect(rows).to_have_count(50)
     assert page.input_value("#f-user") == ""
     page.close()
+
+
+# ---------------------------------------------------------------- FL-107: quick pages
+
+
+def _dashboard(browser: Any, url: str, **context: Any) -> Any:
+    page = browser.new_context(viewport={"width": 1280, "height": 900}, **context).new_page()
+    _score(page, url, 3)
+    page.goto(url + "/dashboard")
+    sync_api.expect(page.locator("#results tr")).to_have_count(3)
+    return page
+
+
+def test_the_command_palette_finds_and_runs(browser: Any, open_url: str) -> None:
+    page = _dashboard(browser, open_url)
+    errors: list[str] = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    palette = page.locator("#palette")
+    page.keyboard.press("Control+k")
+    sync_api.expect(page.locator("#palette-input")).to_be_focused()
+    page.keyboard.type("blocked")
+    sync_api.expect(palette.get_by_role("option")).to_have_count(1)
+    page.keyboard.press("Enter")
+    sync_api.expect(palette).to_be_hidden()
+    assert page.input_value("#f-decision") == "block"
+
+    page.keyboard.press("Control+k")
+    page.keyboard.type("1001")  # a transaction's number is a command of its own
+    page.keyboard.press("Enter")
+    sync_api.expect(page.locator("#results tr")).to_have_count(1)
+    assert page.input_value("#f-decision") == ""
+
+    page.click("#commands")
+    page.keyboard.type("nothing like this")
+    sync_api.expect(palette).to_contain_text("No command like that")
+    page.keyboard.press("Escape")
+    page.click("#commands")
+    page.keyboard.press("ArrowDown")
+    page.keyboard.press("ArrowUp")
+    page.keyboard.press("ArrowUp")  # from the first to the last
+    sync_api.expect(palette.locator("[aria-selected=true]")).to_contain_text("light and dark")
+    page.keyboard.press("Control+k")
+    sync_api.expect(palette).to_be_hidden()
+
+    page.goto(open_url + "/")
+    page.keyboard.press("Control+k")
+    page.keyboard.type("score")
+    page.keyboard.press("Enter")
+    sync_api.expect(page.locator("#risk")).to_have_text(re.compile(r"%$"))
+    assert errors == []
+    page.context.close()
+
+
+def test_a_tip_shows_for_the_pointer_and_the_keyboard(browser: Any, open_url: str) -> None:
+    page = _dashboard(browser, open_url)
+    tip = page.locator("#tip")
+    page.hover("#commands")
+    sync_api.expect(tip).to_contain_text("K)")
+    page.mouse.move(5, 500)
+    sync_api.expect(tip).to_be_hidden()
+    page.focus("nav a:last-of-type")
+    page.keyboard.press("Tab")
+    page.keyboard.press("Tab")
+    sync_api.expect(tip).to_have_text("Light or dark")
+    assert page.locator("#theme").get_attribute("aria-describedby") == "tip"
+    page.keyboard.press("Escape")
+    sync_api.expect(tip).to_be_hidden()
+    page.context.close()
+
+
+def test_a_link_opens_the_same_view(browser: Any, open_url: str) -> None:
+    page = _dashboard(browser, open_url, permissions=["clipboard-read", "clipboard-write"])
+    page.get_by_role("button", name="Open case for transaction 1001").click()
+    title = page.locator("#detail-title")
+    sync_api.expect(title).to_contain_text("1001")
+    page.select_option("#hours", "168")
+    page.fill("#f-user", "cust-1")
+    page.click("#more-filters summary")
+    page.fill("#f-min", "0.01")
+    page.fill("#f-since", "2020-01-02T03:04")
+    page.click("#search > button")
+    page.click("#copy-case")
+    sync_api.expect(page.locator("#messages")).to_contain_text("Link copied")
+    link = page.evaluate("navigator.clipboard.readText()")
+    asked: list[str] = []
+
+    other = browser.new_page()
+    other.on("request", lambda r: asked.append(r.url))
+    other.goto(link)
+    sync_api.expect(other.locator("#detail-title")).to_contain_text("1001")
+    kept = {"#hours": "168", "#f-user": "cust-1", "#f-min": "0.01", "#f-since": "2020-01-02T03:04"}
+    assert {field: other.input_value(field) for field in kept} == kept
+    sync_api.expect(other.locator("#more-count")).to_have_text("2")
+    assert "cust-1" not in asked[0].partition("#")[0]  # the part a server sees
+    other.evaluate("location.hash = '#status=closed&open=flags&hours=nonsense'")
+    sync_api.expect(other.locator("#cases")).to_contain_text("No closed cases")
+    sync_api.expect(other.locator("#flag-list")).to_contain_text("page-error-reports")
+    sync_api.expect(other.locator("#detail")).to_be_hidden()
+    assert other.input_value("#hours") == "6"
+    other.close()
+    page.context.close()
+
+
+def test_a_draft_survives_another_case_and_a_reload(browser: Any, open_url: str) -> None:
+    page = _dashboard(browser, open_url)
+    title = page.locator("#detail-title")
+    for number in (1001, 1002):
+        page.get_by_role("button", name=f"Open case for transaction {number}").click()
+        sync_api.expect(title).to_contain_text(str(number))
+        if number == 1001:
+            page.fill("#c-note", "called the")
+    assert page.input_value("#c-note") == ""
+    sync_api.expect(page.locator("#draft")).to_be_hidden()
+    page.locator("#cases tr", has_text="1001").get_by_role("button").click()
+    sync_api.expect(page.locator("#draft")).to_be_visible()
+    assert page.input_value("#c-note") == "called the"
+    page.fill("#c-note", "called the bank")
+    page.reload()
+    sync_api.expect(title).to_contain_text("1001")
+    assert page.input_value("#c-note") == "called the bank"
+    page.get_by_role("button", name="Save note").click()
+    sync_api.expect(page.locator("#notes")).to_contain_text("called the bank")
+    assert page.evaluate("sessionStorage.getItem('fraudlens-drafts')") == "{}"
+    page.fill("#c-note", "not this")
+    page.locator("#cases tr", has_text="1001").get_by_role("button").click()
+    page.click("#drop-draft")
+    assert page.input_value("#c-note") == ""
+    page.context.close()
+
+
+@pytest.mark.parametrize(
+    ("locale", "amount"), [("en-US", "$49.99"), ("de-DE", "49,99\u00a0$"), ("en-IN", "$49.99")]
+)
+def test_amounts_follow_the_country(browser: Any, open_url: str, locale: str, amount: str) -> None:
+    page = browser.new_context(locale=locale, timezone_id="Asia/Kolkata").new_page()
+    page.goto(open_url + "/")
+    page.click("#submit")
+    sync_api.expect(page.locator("#recent")).to_contain_text(amount)
+    page.goto(open_url + "/dashboard")
+    sync_api.expect(page.locator("#results")).to_contain_text(amount)
+    sync_api.expect(page.locator("#zone")).to_contain_text("Asia/")
+    page.context.close()
+
+
+def test_the_admin_panels_show_only_to_admins(browser: Any, make_service: ServiceFactory) -> None:
+    key = generate_key()
+    policy = AccessPolicy(
+        required=True, keyring=KeyRing.parse(f"{SPEC},ana:analyst:{hash_key(key)}")
+    )
+    redis = fakeredis.FakeRedis(decode_responses=True)
+    app = create_app(_factory(make_service), access=policy, cases=RedisCaseStore(redis, "t"))
+    for url in _serve(app):
+        for used, visible in ((key, False), (KEY, True)):
+            page = browser.new_page()
+            page.goto(url + "/dashboard#open=flags")
+            assert page.locator("#flags").is_hidden()
+            page.fill("#api-key", used)
+            page.locator("#api-key").blur()
+            sync_api.expect(page.locator("#cases")).to_contain_text("No open cases")
+            sync_api.expect(page.locator("#flags")).to_be_visible(visible=visible)
+            assert page.locator(".toast").count() == 0
+            page.close()

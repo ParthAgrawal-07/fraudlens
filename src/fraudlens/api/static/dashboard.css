@@ -50,6 +50,12 @@ details[open] summary{margin-bottom:var(--space-2)}
 #code-field{margin-top:var(--space-3)}
 .filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:var(--space-3);align-items:start;margin-bottom:14px}
 .filters button{margin-top:23px}
+#more-filters{grid-column:1/-1}
+#more-filters summary{justify-content:flex-start;gap:var(--space-2);width:max-content;font-size:13px;font-weight:600}
+#more-filters .filters{margin:0}
+:is(#more-filters,#devices) summary::before{content:"";width:6px;height:6px;margin:0 3px;align-self:center;border:solid currentColor;
+  border-width:0 2px 2px 0;transform:rotate(-45deg)}
+:is(#more-filters,#devices)[open] summary::before{transform:rotate(45deg)}
 /* The lists scroll inside their panel, so loading one never moves what is below it. */
 .table{overflow:auto;min-height:266px;max-height:345px}
 .table.fixed{height:345px}

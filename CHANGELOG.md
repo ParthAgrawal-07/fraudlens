@@ -116,6 +116,11 @@ follow [Semantic Versioning](https://semver.org/). Each story is a GitHub issue 
   (`FRAUDLENS_DASHBOARD_REQUESTS`), so slow trends cannot hold up a score. One caller refreshes a
   stale trend while the others get the last one. An API key can have its own rate limit, as a
   fourth part of its entry (FL-106, ADR-0044).
+- The pages: Ctrl+K (or ⌘K) opens a list of commands, buttons have tips, and the address is
+  always a link to what is on the screen, after the `#` so that no server sees it. Notes typed
+  into a case are kept as a draft in the tab. Rare filters are folded away, next to a new one by
+  date, and admin panels show only to admins. Amounts and percentages follow the reader's
+  country (FL-107).
 
 ### Delivery
 - Continuous deployment: when CI passes on a push to `main`, `deploy.yml` builds the API
