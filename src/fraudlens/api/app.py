@@ -48,6 +48,7 @@ from fraudlens.api.schemas import (
 )
 from fraudlens.api.score_buffer import ScoreBuffer
 from fraudlens.api.security import AccessDeniedError, Guard
+from fraudlens.api.sessions import add_session_routes
 from fraudlens.core.access import AccessPolicy, Permission, Principal
 from fraudlens.core.batching import BatchTimeoutError
 from fraudlens.core.cases import CaseExistsError, CaseStateError, CaseStore, UnknownCaseError
@@ -71,6 +72,7 @@ from fraudlens.core.scoring import (
     ScoreResult,
     ScoringService,
 )
+from fraudlens.core.twostep import TwoStep
 
 log = logging.getLogger("fraudlens.api")
 #: Seconds a client should wait before retrying when the feature store is down.
@@ -139,6 +141,7 @@ def create_app(
     trends_cache_s: int = 0,
     limiters: Limiters | None = None,
     asset_cdn: str = "",
+    two_step: TwoStep | None = None,
 ) -> FastAPI:
     """The API. ``access`` (FL-72) sets authentication, roles and rate limits; None, as in
     most tests, is open access with no limit. ``audit`` (FL-73) records labels and refused
@@ -146,10 +149,11 @@ def create_app(
     keeps the answers of requests sent with an ``Idempotency-Key``. ``tracer`` (FL-86)
     sends a span per request. ``cache`` (FL-88) keeps risk trends for ``trends_cache_s``.
     ``limiters`` (FL-90) count requests for every instance; None counts in this one.
-    ``asset_cdn`` (FL-92) is the CDN folder with this build's page files."""
+    ``asset_cdn`` (FL-92) is the CDN folder with this build's page files.
+    ``two_step`` (FL-94) makes some keys need a one-time code."""
     metrics = ApiMetrics()
     once = Idempotent(idempotency, metrics)
-    guard = Guard(access or AccessPolicy(rate_per_minute=0), limiters)
+    guard = Guard(access or AccessPolicy(rate_per_minute=0), limiters, two_step)
 
     def audit_record(entry: dict[str, Any]) -> None:
         if audit is None:
@@ -271,6 +275,7 @@ def create_app(
 
     _add_ops_routes(app, guard, metrics, build)
     _add_audit_route(app, guard, audit)
+    add_session_routes(app, guard, audit_record)
     add_investigation_routes(
         app, guard, cases, audit_record, once, trends_cache=TrendsCache(cache, trends_cache_s)
     )
