@@ -20,7 +20,9 @@ def landing_page(
     )
     message = "Synthetic history was seeded." if seeded else "Demo history may be empty."
     return (
-        _PAGE.replace("__ASSETS__", asset_tags("landing.css", "landing.js", cdn=cdn))
+        _PAGE.replace(
+            "__ASSETS__", asset_tags("ui.css", "landing.css", "ui.js", "landing.js", cdn=cdn)
+        )
         .replace("__OPTIONS__", options)
         .replace("__SEED__", message)
         .replace("__MODEL__", escape(model_version or "loading"))

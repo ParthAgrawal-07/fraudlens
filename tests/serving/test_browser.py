@@ -103,6 +103,12 @@ def secured_url(make_service: ServiceFactory) -> Iterator[str]:
     yield from _serve(create_app(_factory(make_service), access=policy))
 
 
+def _go_ahead(page: Any) -> None:
+    """Close the toast that offers an undo, which sends the change now (FL-93)."""
+    toast = page.locator(".toast", has=page.get_by_role("button", name="Undo"))
+    toast.get_by_role("button", name="Dismiss").click()
+
+
 def _no_horizontal_scroll(page: Any) -> None:
     overflow = page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
     assert overflow <= 1, f"page scrolls sideways by {overflow}px"
@@ -209,6 +215,7 @@ def test_dashboard_search_case_and_resolution(browser: Any, open_url: str, width
     sync_api.expect(page.locator("#cases tr")).to_have_count(1)
     page.fill("#c-note", "Cardholder confirmed fraud")
     page.get_by_role("button", name="Confirm fraud").click()
+    _go_ahead(page)
     sync_api.expect(page.locator("#detail-title")).to_contain_text("closed")
     sync_api.expect(page.locator("#notes li")).to_contain_text("Cardholder confirmed fraud")
     assert page.get_by_role("button", name="Confirm fraud").is_disabled()
@@ -352,6 +359,9 @@ def test_a_resolution_waits_for_the_server(browser: Any, open_url: str) -> None:
     page.route("**/v1/cases/*", waiting.append)
     page.get_by_role("button", name="Confirm fraud").click()
     sync_api.expect(page.get_by_role("button", name="Confirm fraud")).to_be_disabled()
+    assert waiting == []  # FL-93: it can still be undone
+    _go_ahead(page)
+    page.wait_for_timeout(200)
     sync_api.expect(page.locator("#detail-title")).to_contain_text("open")
     waiting.pop().continue_()
     sync_api.expect(page.locator("#detail-title")).to_contain_text("closed")
@@ -363,7 +373,7 @@ def test_pages_cross_fade_only_when_motion_is_welcome(browser: Any, open_url: st
     for path in ("/", "/dashboard"):
         page = browser.new_page()
         page.goto(open_url + path)
-        address = page.locator("link[rel=stylesheet]").get_attribute("href")
+        address = page.locator("link[rel=stylesheet]").last.get_attribute("href")
         css = page.request.get(open_url + address).text()
         assert "@media (prefers-reduced-motion:no-preference)" in css
         assert "@view-transition{navigation:auto}" in css
@@ -435,4 +445,152 @@ def test_a_cdn_in_trouble_does_not_break_a_page(browser: Any, cdn_url: str, trou
     page.wait_for_url("**/dashboard?assets=own")
     sync_api.expect(page.locator("#cases")).not_to_be_empty()
     assert page.evaluate("window.altered") is False
+    page.close()
+
+
+# ------------------------------------------- FL-93: dark mode, toasts, field errors, undo
+
+
+@pytest.mark.parametrize("path", ["/", "/dashboard"])
+def test_dark_mode_follows_the_system_until_it_is_chosen(
+    browser: Any, open_url: str, path: str
+) -> None:
+    context = browser.new_context(color_scheme="dark")
+    page = context.new_page()
+    page.goto(open_url + path)
+    background = "getComputedStyle(document.body).backgroundColor"
+    dark, light = "rgb(12, 19, 34)", "rgb(245, 247, 252)"
+    button = page.get_by_role("button", name="Dark mode")
+    assert page.evaluate(background) == dark
+    sync_api.expect(button).to_have_attribute("aria-pressed", "true")
+    button.click()
+    assert page.evaluate(background) == light
+    sync_api.expect(button).to_have_attribute("aria-pressed", "false")
+    page.reload()  # the choice is kept, for the other page too
+    assert page.evaluate(background) == light
+    page.goto(open_url + ("/dashboard" if path == "/" else "/"))
+    assert page.evaluate(background) == light
+    context.close()
+
+
+def test_the_form_says_what_is_wrong_under_the_field(browser: Any, open_url: str) -> None:
+    page = browser.new_page()
+    page.goto(open_url + "/")
+    error = page.locator("#amount-error")
+    for value, words in (
+        ("", "Enter an amount."),
+        ("-5", "Enter 0 or more."),
+        ("1.234", "Use at most two decimals."),
+    ):
+        page.fill("#amount", value)
+        page.click("#submit")
+        sync_api.expect(error).to_have_text(words)
+        assert page.evaluate("document.activeElement.id") == "amount"
+        assert "amount-error" in (page.locator("#amount").get_attribute("aria-describedby") or "")
+    page.fill("#amount", "12")
+    sync_api.expect(error).to_have_count(0)
+    page.click("#submit")
+    sync_api.expect(page.locator("#risk")).to_have_text(re.compile(r"%$"))
+    page.close()
+
+
+def test_the_form_shows_what_the_api_refused(browser: Any, open_url: str) -> None:
+    page = browser.new_page()
+    page.goto(open_url + "/")
+    page.fill("#amount", "1" + "0" * 200)  # a valid number that the API finds too large
+    page.route(
+        "**/v1/score",
+        lambda route: route.fulfill(
+            status=422,
+            content_type="application/problem+json",
+            json={"errors": [{"loc": ["body", "amount"], "msg": "Input is too large"}]},
+        ),
+    )
+    page.click("#submit")
+    sync_api.expect(page.locator("#amount-error")).to_have_text("Input is too large.")
+    page.close()
+
+
+def test_a_wrong_key_is_marked_on_both_pages(browser: Any, secured_url: str) -> None:
+    page = browser.new_page()
+    page.goto(secured_url + "/")
+    page.click("#submit")
+    sync_api.expect(page.locator("#api-key-error")).to_have_text("Enter your API key.")
+    page.goto(secured_url + "/dashboard")
+    page.fill("#api-key", "flk_wrong")
+    page.locator("#api-key").blur()
+    sync_api.expect(page.locator("#api-key-error")).to_have_text("This key is not valid.")
+    page.close()
+
+
+def test_closing_a_case_can_be_undone(browser: Any, open_url: str) -> None:
+    page = browser.new_page()
+    _score(page, open_url, 1)
+    page.goto(open_url + "/dashboard")
+    page.get_by_role("button", name="Open case").click()
+    sync_api.expect(page.locator("#messages")).to_contain_text("opened")
+    changes: list[str] = []
+    page.on("request", lambda r: changes.append(r.method) if r.method == "PATCH" else None)
+    page.fill("#c-note", "Not sure yet")
+    page.get_by_role("button", name="Confirm fraud").click()
+    sync_api.expect(page.locator("#messages")).to_contain_text("closes as fraud")
+    page.get_by_role("button", name="Undo").click()
+    sync_api.expect(page.get_by_role("button", name="Confirm fraud")).to_be_enabled()
+    assert page.input_value("#c-note") == "Not sure yet"
+    page.wait_for_timeout(300)
+    assert changes == []
+    page.close()
+
+
+def test_closing_a_case_goes_ahead_when_the_time_is_up(browser: Any, open_url: str) -> None:
+    page = browser.new_page()
+    _score(page, open_url, 1)
+    page.clock.install()
+    page.goto(open_url + "/dashboard")
+    page.get_by_role("button", name="Open case").click()
+    sync_api.expect(page.locator("#detail-title")).to_contain_text("open")
+    page.get_by_role("button", name="Mark legitimate").click()
+    page.mouse.move(1, 1)
+    page.clock.run_for(5500)
+    sync_api.expect(page.locator("#detail-title")).to_contain_text("open")
+    page.clock.run_for(1000)
+    sync_api.expect(page.locator("#detail-title")).to_contain_text("closed")
+    page.close()
+
+
+def test_leaving_the_page_does_not_lose_a_waiting_change(browser: Any, open_url: str) -> None:
+    page = browser.new_page()
+    _score(page, open_url, 1)
+    page.goto(open_url + "/dashboard")
+    page.get_by_role("button", name="Open case").click()
+    sync_api.expect(page.locator("#detail-title")).to_contain_text("open")
+    page.get_by_role("button", name="Confirm fraud").click()
+    page.goto(open_url + "/")
+    deadline = time.monotonic() + 5
+    closed: list[Any] = []
+    while not closed and time.monotonic() < deadline:
+        closed = page.request.get(open_url + "/v1/cases?status=closed").json()["cases"]
+    assert [c["resolution"] for c in closed] == ["fraud"]
+    page.close()
+
+
+def test_a_reset_and_cleared_filters_can_be_undone(browser: Any, open_url: str) -> None:
+    page = browser.new_page()
+    page.goto(open_url + "/")
+    page.fill("#amount", "77")
+    page.select_option("#device", "mobile")
+    page.click("#reset")
+    sync_api.expect(page.locator("#amount")).to_have_value("49.99")
+    page.get_by_role("button", name="Undo").click()
+    sync_api.expect(page.locator("#amount")).to_have_value("77")
+    sync_api.expect(page.locator("#device")).to_have_value("mobile")
+
+    _score(page, open_url, 1)
+    page.goto(open_url + "/dashboard")
+    page.fill("#f-user", "nobody")
+    page.get_by_role("button", name="Clear the filters").click()
+    sync_api.expect(page.locator("#results")).to_contain_text("cust-1")
+    page.get_by_role("button", name="Undo").click()
+    sync_api.expect(page.locator("#f-user")).to_have_value("nobody")
+    sync_api.expect(page.locator("#results")).to_contain_text("No match")
     page.close()

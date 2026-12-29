@@ -1,0 +1,46 @@
+/* What both pages share (FL-93): colors for light and dark, field errors and toasts.
+   light-dark() follows color-scheme: the system's choice, or the one made with the button. */
+:root{color-scheme:light dark;
+  --ink:light-dark(#142039,#e6ebf7);--muted:light-dark(#596982,#a3b1ca);
+  --page:light-dark(#f5f7fc,#0c1322);--surface:light-dark(#fff,#151f34);--sunken:light-dark(#f2f5fa,#0e1729);
+  --edge:light-dark(#dfe4ee,#2a3752);--field-edge:light-dark(#cbd3e1,#42506f);
+  --accent:light-dark(#4e4be3,#5f5cf0);--accent-hover:light-dark(#403dcc,#514ee0);--link:light-dark(#4e4be3,#aeb1ff);
+  --good:light-dark(#087052,#7af4ce);--good-bg:light-dark(#e2f7ee,#143c3a);
+  --warn:light-dark(#865400,#ffdc96);--warn-bg:light-dark(#fff1d2,#463a2b);
+  --bad:light-dark(#a3261e,#ffb6bd);--bad-bg:light-dark(#fde3e1,#4b2536);--bad-edge:light-dark(#f3b8b3,#7c3b4e)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+body{background:var(--page);color:var(--ink)}
+input,select,textarea{accent-color:var(--accent)}
+
+#theme{display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;padding:0;
+  background:none;border:1px solid var(--edge);border-radius:9px;color:var(--ink);flex:none}
+#theme:hover{background:var(--sunken)}
+#theme svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.85;stroke-linecap:round;stroke-linejoin:round}
+#theme[aria-pressed=true] .moon,#theme[aria-pressed=false] .sun{display:none}
+
+[aria-invalid=true]{border-color:var(--bad)!important;outline-color:var(--bad)}
+.field-error{display:block;margin-top:6px;color:var(--bad);font-size:13px;font-weight:500;line-height:1.4}
+
+#toasts{position:fixed;z-index:5;bottom:16px;left:50%;transform:translateX(-50%);width:min(460px,92vw);
+  display:grid;gap:8px;pointer-events:none}
+#toasts>div{display:grid;gap:8px}
+.toast{pointer-events:auto;position:relative;overflow:hidden;display:flex;align-items:center;gap:10px;padding:10px 8px 10px 16px;
+  background:light-dark(#142039,#e6ebf7);color:light-dark(#fff,#142039);border-radius:11px;font-size:14px;line-height:1.4;
+  box-shadow:0 10px 28px #0a122640;animation:toast .18s ease-out}
+.toast p{flex:1;margin:0;color:inherit;font-size:inherit;overflow-wrap:anywhere}
+.toast.error{background:var(--bad-bg);color:var(--bad);box-shadow:0 0 0 1px var(--bad-edge),0 10px 28px #0a122640}
+.toast button{flex:none;width:auto;height:auto;min-height:32px;margin:0;padding:5px 11px;border:0;border-radius:7px;
+  background:none;box-shadow:none;color:inherit;font:inherit;font-weight:650;cursor:pointer}
+.toast button:hover{background:light-dark(#ffffff24,#14203918)}
+.toast .undo{background:light-dark(#ffffff24,#1420391f)}
+.toast .undo:hover{background:light-dark(#ffffff3d,#14203936)}
+.toast .close{padding:5px 10px;font-size:17px;line-height:1}
+/* How long an action still waits; it stops while the pointer or the focus is on the toast. */
+.toast .left{position:absolute;inset:auto 0 0;height:3px;background:light-dark(#9db4ff,#4e4be3);transform-origin:left;
+  animation:left linear forwards}
+.toast:is(:hover,:focus-within) .left{animation-play-state:paused}
+@media (min-width:760px){#toasts{left:auto;right:20px;bottom:20px;transform:none;width:400px}}
+@keyframes toast{from{opacity:0;transform:translateY(8px)}}
+@keyframes left{to{transform:scaleX(0)}}
+@media (prefers-reduced-motion:reduce){.toast{animation:none}}

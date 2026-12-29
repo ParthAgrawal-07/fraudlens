@@ -65,6 +65,10 @@ follow [Semantic Versioning](https://semver.org/). Each story is a GitHub issue 
 - The pages' CSS and JavaScript are files that browsers keep, and each page loads only its
   own. `FRAUDLENS_ASSET_CDN` serves them from a CDN: jsDelivr on the demo, free, checked by
   hash, with this service's own copies as the fallback (FL-92, ADR-0033).
+- Dark mode on both pages, from the system or a button; toasts for what happened; field
+  errors under the field, for the API's refusals too; and undo for closing a case (which
+  records a label for good, so it waits six seconds first), clearing filters and resetting
+  the form (FL-93).
 
 ### Delivery
 - Continuous deployment: when CI passes on a push to `main`, `deploy.yml` builds the API
