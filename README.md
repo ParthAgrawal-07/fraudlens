@@ -506,6 +506,8 @@ decision and minimum risk) and cases ([ADR 0026](docs/adr/0026-analyst-cases-and
 An analyst opens a case on a scored payment, assigns it, adds notes and resolves it.
 Search runs once typing pauses. A note shows at once and is taken back if the server refuses
 it; a resolution shows only when the server has recorded it.
+A reload or the back button returns to the same filters, rows, open case and scroll position, kept
+in that tab until you sign out.
 Resolving as fraud or legitimate records the payment's label, so the verdict feeds the
 online fraud rates like a chargeback. With authentication on, the page asks for a key with
 the `analyst` or `admin` role and keeps it in that browser tab only. The same actions are

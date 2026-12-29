@@ -1,20 +1,35 @@
-/* What both pages share (FL-93): colors for light and dark, field errors and toasts.
+/* What both pages share (FL-93): colors, corners and spaces, field errors and toasts.
    light-dark() follows color-scheme: the system's choice, or the one made with the button. */
 :root{color-scheme:light dark;
   --ink:light-dark(#142039,#e6ebf7);--muted:light-dark(#596982,#a3b1ca);
   --page:light-dark(#f5f7fc,#0c1322);--surface:light-dark(#fff,#151f34);--sunken:light-dark(#f2f5fa,#0e1729);
-  --edge:light-dark(#dfe4ee,#2a3752);--field-edge:light-dark(#cbd3e1,#42506f);
+  --edge:light-dark(#dfe4ee,#2a3752);--field-edge:light-dark(#7f8ba3,#6a7a9f);
   --accent:light-dark(#4e4be3,#5f5cf0);--accent-hover:light-dark(#403dcc,#514ee0);--link:light-dark(#4e4be3,#aeb1ff);
   --good:light-dark(#087052,#7af4ce);--good-bg:light-dark(#e2f7ee,#143c3a);
   --warn:light-dark(#865400,#ffdc96);--warn-bg:light-dark(#fff1d2,#463a2b);
-  --bad:light-dark(#a3261e,#ffb6bd);--bad-bg:light-dark(#fde3e1,#4b2536);--bad-edge:light-dark(#f3b8b3,#7c3b4e)}
+  --bad:light-dark(#a3261e,#ffb6bd);--bad-bg:light-dark(#fde3e1,#4b2536);--bad-edge:light-dark(#f3b8b3,#7c3b4e);
+  --danger:#c8423a;--danger-hover:#ad352e;--quiet:light-dark(#eef0f6,#26324c);--quiet-hover:light-dark(#e1e5ef,#32405f);
+  /* FL-103: at least 3:1 against what they are drawn on, like the field edge. */
+  --focus:light-dark(#4e4be3,#a5b4fc);--chart-review:light-dark(#b8780a,#e0a12b);--chart-block:light-dark(#d84f46,#e5645b);
+  --round-small:6px;--round:9px;--round-panel:16px;--round-full:99px;
+  --space-1:4px;--space-2:8px;--space-3:12px;--space-4:16px;--space-5:20px;--space-6:24px}
 :root[data-theme=light]{color-scheme:light}
 :root[data-theme=dark]{color-scheme:dark}
 body{background:var(--page);color:var(--ink)}
 input,select,textarea{accent-color:var(--accent)}
+::placeholder{color:var(--muted);opacity:1}
+:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
+/* A press shows at once, before anything has answered. */
+button:where(:active:not(:disabled)){filter:brightness(.88)}
+@media (prefers-reduced-motion:no-preference){button:where(:active:not(:disabled)){transform:translateY(1px)}}
+/* The first Tab on a page offers the way past its header. */
+.skip{position:fixed;z-index:6;top:var(--space-2);left:var(--space-2);padding:var(--space-2) var(--space-4);border-radius:var(--round);
+  background:var(--surface);color:var(--link);box-shadow:0 0 0 1px var(--edge),0 10px 28px #0a122640}
+.skip:not(:focus){clip-path:inset(50%)}
+main:focus{outline:none}
 
 #theme{display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;padding:0;
-  background:none;border:1px solid var(--edge);border-radius:9px;color:var(--ink);flex:none}
+  background:none;border:1px solid var(--edge);border-radius:var(--round);color:var(--ink);flex:none}
 #theme:hover{background:var(--sunken)}
 #theme svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.85;stroke-linecap:round;stroke-linejoin:round}
 #theme[aria-pressed=true] .moon,#theme[aria-pressed=false] .sun{display:none}
@@ -26,12 +41,13 @@ input,select,textarea{accent-color:var(--accent)}
   display:grid;gap:8px;pointer-events:none}
 #toasts>div{display:grid;gap:8px}
 .toast{pointer-events:auto;position:relative;overflow:hidden;display:flex;align-items:center;gap:10px;padding:10px 8px 10px 16px;
-  background:light-dark(#142039,#e6ebf7);color:light-dark(#fff,#142039);border-radius:11px;font-size:14px;line-height:1.4;
+  background:light-dark(#142039,#e6ebf7);color:light-dark(#fff,#142039);border-radius:var(--round);font-size:14px;line-height:1.4;
   box-shadow:0 10px 28px #0a122640;animation:toast .18s ease-out}
 .toast p{flex:1;margin:0;color:inherit;font-size:inherit;overflow-wrap:anywhere}
 .toast.error{background:var(--bad-bg);color:var(--bad);box-shadow:0 0 0 1px var(--bad-edge),0 10px 28px #0a122640}
-.toast button{flex:none;width:auto;height:auto;min-height:32px;margin:0;padding:5px 11px;border:0;border-radius:7px;
+.toast button{flex:none;width:auto;height:auto;min-height:32px;margin:0;padding:5px 11px;border:0;border-radius:var(--round-small);
   background:none;box-shadow:none;color:inherit;font:inherit;font-weight:650;cursor:pointer}
+.toast :focus-visible{outline-color:currentColor}
 .toast button:hover{background:light-dark(#ffffff24,#14203918)}
 .toast .undo{background:light-dark(#ffffff24,#1420391f)}
 .toast .undo:hover{background:light-dark(#ffffff3d,#14203936)}
