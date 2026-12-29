@@ -342,6 +342,8 @@ def test_dashboard_shows_a_note_at_once_and_takes_it_back(browser: Any, open_url
     page.fill("#c-note", "Second note")
     page.click("[data-action=save]")
     sync_api.expect(page.locator("#notes li")).to_have_count(2)
+    # The page asks three more times before it gives up (FL-102).
+    page.route("**/v1/cases/*", lambda route: route.fulfill(status=503, body="{}"))
     waiting.pop().fulfill(status=503, body="{}")
     sync_api.expect(page.locator("#notes li")).to_have_count(1)
     sync_api.expect(page.locator("#error")).to_contain_text("HTTP 503")
@@ -737,3 +739,62 @@ def test_an_admin_turns_a_feature_flag_and_undoes_it(
         sync_api.expect(choice).to_have_value("0")
         assert flags.change(DIRECT_REASONS) is None
         page.close()
+
+
+# ---------------------------------------------------------------- FL-102: asking again
+
+
+def test_a_page_asks_again_while_the_api_restarts(browser: Any, open_url: str) -> None:
+    """A lost connection, a proxy's 502 and a full instance pass without a word to the user."""
+    page = browser.new_page()
+    _score(page, open_url, 1)
+    asked: list[float] = []
+
+    def restarting(route: Any) -> None:
+        asked.append(time.monotonic())
+        if len(asked) == 1:
+            route.abort()
+        elif len(asked) == 2:
+            route.fulfill(status=502, body="Bad gateway")
+        elif len(asked) == 3:
+            route.fulfill(status=503, headers={"retry-after": "1"}, body="{}")
+        else:
+            route.continue_()
+
+    page.route("**/v1/transactions*", restarting)
+    page.goto(open_url + "/dashboard")
+    sync_api.expect(page.get_by_role("button", name="Open case")).to_have_count(1)
+    assert len(asked) == 4
+    assert asked[3] - asked[2] >= 0.95  # as long as Retry-After said
+    assert page.locator("#error").count() == 0
+    page.close()
+
+
+def test_a_page_repeats_only_what_is_safe_to_repeat(browser: Any, open_url: str) -> None:
+    page = browser.new_page()
+    page.goto(open_url + "/dashboard")
+    sync_api.expect(page.locator("#results")).to_have_attribute("aria-busy", "false")
+    sent: list[str] = []
+
+    answer: dict[str, Any] = {"status": 503}
+
+    def reply(route: Any) -> None:
+        sent.append(route.request.headers.get("idempotency-key", ""))
+        route.fulfill(body="{}", **answer)
+
+    page.route("**/v1/try", reply)
+    asking = """options => ask("/v1/try", options).then(r => r.status)"""
+    assert page.evaluate(asking, {"method": "POST"}) == 503
+    assert sent == [""]
+    sent.clear()
+    keyed = {"method": "POST", "headers": {"idempotency-key": "k1"}}
+    assert page.evaluate(asking, keyed) == 503
+    assert sent == ["k1"] * 4
+    # A long Retry-After is told to the user, not waited out; a refusal is final.
+    for final in ({"status": 429, "headers": {"retry-after": "30"}}, {"status": 409}):
+        sent.clear()
+        answer.clear()
+        answer.update(final)
+        assert page.evaluate(asking, {}) == final["status"]
+        assert len(sent) == 1
+    page.close()

@@ -395,6 +395,8 @@ still finish, so retry it with the same key.
 One instance works on at most 100 requests at a time (`FRAUDLENS_MAX_CONCURRENT_REQUESTS`,
 [ADR 0040](docs/adr/0040-request-cap.md)); the next one gets 503 `overloaded` at once. Nothing was
 done for it, so send it again after `Retry-After`.
+The two pages follow these rules themselves: they ask again up to three times, waiting longer each
+time, and only for reads and changes that carry an `Idempotency-Key`.
 
 ```bash
 make bundle                      # student, encoders and reason surrogate -> bundle/

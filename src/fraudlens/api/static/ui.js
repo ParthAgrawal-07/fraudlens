@@ -31,6 +31,45 @@ function setUpTheme() {
   show();
 }
 
+// ---------------------------------------------------------------- requests
+
+/** Resolves after `ms`, or at once when `signal` aborts. */
+const pause = (ms, signal) => new Promise(done => {
+  setTimeout(done, ms);
+  signal?.addEventListener("abort", done, {once: true});
+});
+
+/**
+ * fetch, asking again when the network fails or the API is busy or restarting (FL-102). Only
+ * where asking twice is safe: reads, and changes sent with an Idempotency-Key. It waits as long
+ * as Retry-After says, or else up to 0.3, 0.6 and 1.2 seconds, by chance so that many pages do
+ * not come back at the same moment. `each` is the seconds one try may take; none starts after
+ * `total`. `again` is called before each new try.
+ */
+async function ask(path, options = {}, {each = 20, total = 20, signal = null, again = null} = {}) {
+  const safe = (options.method || "GET") === "GET" || Boolean(options.headers?.["idempotency-key"]);
+  const start = performance.now();
+  for (let tries = 0; ; tries += 1) {
+    let response = null;
+    let error = null;
+    try {
+      const limit = AbortSignal.timeout(each * 1000);
+      response = await fetch(path, {...options, signal: signal ? AbortSignal.any([limit, signal]) : limit});
+      const after = response.headers.get("retry-after");
+      if (![429, 502, 503, 504].includes(response.status) && !(response.status === 409 && after)) return response;
+    } catch (problem) { error = problem; }
+    const said = Number(response?.headers.get("retry-after")) * 1000;
+    const wait = said || 300 * 2 ** tries * (0.5 + Math.random() / 2);
+    const late = performance.now() - start + wait > total * 1000;
+    if (!safe || signal?.aborted || tries === 3 || wait > 5000 || late) {
+      if (error) throw error;
+      return response;
+    }
+    again?.();
+    await pause(wait, signal);
+  }
+}
+
 // ---------------------------------------------------------------- toasts
 
 /**

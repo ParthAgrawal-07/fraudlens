@@ -95,6 +95,9 @@ follow [Semantic Versioning](https://semver.org/). Each story is a GitHub issue 
 - Score-log and audit records wait for Redis instead of being lost in a short outage. One that
   Redis refuses is set aside: `GET /v1/dead-letters` shows it, `POST /v1/dead-letters/replay`
   sends it again, and an alert says so (FL-101, ADR-0041).
+- Both pages ask again when the connection drops or the API is busy or restarting: up to three
+  times, waiting longer each time and as long as `Retry-After` says. Only reads and changes with
+  an `Idempotency-Key` are repeated (FL-102).
 
 ### Delivery
 - Continuous deployment: when CI passes on a push to `main`, `deploy.yml` builds the API

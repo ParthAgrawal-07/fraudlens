@@ -113,13 +113,10 @@ function fail(reason) {
 
 async function api(path, options = {}, newer = null) {
   dismiss("error");
-  const limit = AbortSignal.timeout(20000);
   let response;
   try {
-    response = await fetch(path, {
-      ...options, headers: {...headers(), ...options.headers}, cache: "no-store",
-      signal: newer ? AbortSignal.any([limit, newer]) : limit
-    });
+    response = await ask(path, {...options, headers: {...headers(), ...options.headers}, cache: "no-store"},
+      {signal: newer});
   } catch (error) {
     if (newer?.aborted) throw error;  // a newer request took over: nothing to report
     fail(error.name === "TimeoutError"

@@ -172,6 +172,6 @@ def test_landing_links_its_files_and_escapes_the_model_name() -> None:
     assert f'<script defer src="{script.path}"></script>' in page
     assert ASSETS["landing.css"].path in page
     source = script.body.decode()
-    assert 'fetch("/v1/score"' in source
+    assert 'ask("/v1/score"' in source
     assert "product_cd:" in source
     assert "device_type:" in source

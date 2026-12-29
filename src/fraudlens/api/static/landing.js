@@ -155,17 +155,10 @@ function problem(response, data) {
     ref ? "Request ID " + ref : "");
 }
 
-// Send once more if the network or the wait fails. The same Idempotency-Key makes the retry
-// safe: if the first request was scored, its answer comes back instead of a second score.
-async function sendOnce(headers, body) {
-  const options = () => ({method:"POST", headers, body, signal:AbortSignal.timeout(30000)});
-  try {
-    return await fetch("/v1/score", options());
-  } catch {
-    el("summary").textContent = "No answer yet, asking again…";
-    return fetch("/v1/score", options());
-  }
-}
+// The same Idempotency-Key makes asking again safe: if the first request was scored, its answer
+// comes back instead of a second score.
+const send = (headers, body) => ask("/v1/score", {method: "POST", headers, body}, {each: 30, total: 31,
+  again: () => { el("summary").textContent = "No answer yet, asking again…"; }});
 
 el("user").addEventListener("change", selectUser);
 el("score").addEventListener("input", example);
@@ -208,7 +201,7 @@ el("score").addEventListener("submit", async event => {
     if (key) sessionStorage.setItem("fraudlens-key", key);
     if (token) headers.authorization = "Bearer " + token;
     headers["idempotency-key"] = "demo-" + body.transaction_id;
-    const response = await sendOnce(headers, JSON.stringify(body));
+    const response = await send(headers, JSON.stringify(body));
     const data = await response.json().catch(() => null);
     el("reasons").replaceChildren();
     el("raw").textContent = data ? JSON.stringify(data, null, 2) : "No JSON response.";
