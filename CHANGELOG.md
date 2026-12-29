@@ -81,6 +81,9 @@ follow [Semantic Versioning](https://semver.org/). Each story is a GitHub issue 
 - Feature flags that an admin turns without a restart, for everyone or for a share of cards:
   the candidate model, direct explanations, chargeback webhooks and page error reports
   (`/v1/flags` and the dashboard, FL-97, ADR-0037).
+- Dependabot opens grouped updates once a month, and `make audit` checks every locked package
+  for known vulnerabilities each week. The Mermaid checker moves to jsdom 31 and Mermaid 13,
+  which removes its four (FL-98, ADR-0038).
 
 ### Delivery
 - Continuous deployment: when CI passes on a push to `main`, `deploy.yml` builds the API

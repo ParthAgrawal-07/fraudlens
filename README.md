@@ -204,6 +204,7 @@ the real-data numbers are still to be filled.
 | [0035](docs/adr/0035-signed-chargeback-webhooks.md) | Signed chargeback webhooks |
 | [0036](docs/adr/0036-error-tracking.md) | Error tracking inside FraudLens |
 | [0037](docs/adr/0037-feature-flags.md) | Feature flags an admin can turn while the API runs |
+| [0038](docs/adr/0038-dependency-updates.md) | Dependency updates every month, known vulnerabilities every week |
 
 ## Testing strategy
 

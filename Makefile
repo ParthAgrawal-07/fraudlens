@@ -13,7 +13,7 @@ DATA_DIR ?= $(or $(FRAUDLENS_DATA_DIR),data)
 FIXTURE_DATA_DIR ?= build/fixture-data
 export FRAUDLENS_DATA_DIR := $(DATA_DIR)
 
-.PHONY: help api-key second-factor webhook-secret student-sweep eval-fresh test-browser install fmt lint typecheck arch test test-slow check docs-check data data-fixture splits eda eval-dummy features sequences train-lr train-transformer train-gru train-lgbm compare ensemble ensemble-check student skew bundle serve image load-test alerts-check scale scale-check backup restore backup-check replay drift retrain ab-analysis promote fixture-model release-bundle probe monitoring shap-report mlflow-ui clean bench-compare bench-models profile optimize-onnx bench-features bench-epoch
+.PHONY: help api-key second-factor webhook-secret student-sweep eval-fresh test-browser install fmt lint typecheck arch test test-slow check docs-check audit data data-fixture splits eda eval-dummy features sequences train-lr train-transformer train-gru train-lgbm compare ensemble ensemble-check student skew bundle serve image load-test alerts-check scale scale-check backup restore backup-check replay drift retrain ab-analysis promote fixture-model release-bundle probe monitoring shap-report mlflow-ui clean bench-compare bench-models profile optimize-onnx bench-features bench-epoch
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-14s %s\n", $$1, $$2}'
@@ -46,6 +46,14 @@ test-browser: ## Browser regression tests of the demo and dashboard in Chromium 
 	$(RUN) pytest -m browser -p no:cacheprovider --no-cov
 
 check: lint typecheck arch test ## Everything CI runs on a pull request
+
+# Neither is in the API image, and neither can be reached here: LightGBM only loads models we
+# trained, and nothing uses Pillow's ImageMath. They count again as soon as there is a fix.
+ACCEPTED := GHSA-fhjh-xqqj-cjf5 GHSA-rr9w-vmjp-9cg9
+
+audit: ## Look up every locked package in the public vulnerability databases (needs Node 20+)
+	uv audit --frozen --preview-features audit-command $(addprefix --ignore-until-fixed ,$(ACCEPTED))
+	cd tools/mermaid-check && npm audit --package-lock-only
 
 docs-check: ## Parse every Mermaid diagram in the Markdown docs (needs Node 20+)
 	cd tools/mermaid-check && npm ci --no-audit --no-fund --silent && node check.mjs ../..

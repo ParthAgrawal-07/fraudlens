@@ -1,0 +1,35 @@
+name: Audit
+
+# FL-98 (ADR-0038): known vulnerabilities in the locked packages. Once a week, since they are
+# found in versions that were fine before, and for pull requests that change a lock file. It is
+# not part of CI, so a new report never holds up unrelated work. GitHub mails a failed weekly run.
+
+on:
+  schedule:
+    - cron: "30 3 * * 1" # Monday 09:00 in India
+  pull_request:
+    paths:
+      - uv.lock
+      - tools/mermaid-check/package-lock.json
+      - .github/workflows/audit.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: audit-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  audit:
+    name: known vulnerabilities in the locked packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.11.32" # the command is still a preview
+      - name: make audit
+        run: make audit
