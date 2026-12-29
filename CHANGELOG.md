@@ -121,6 +121,10 @@ follow [Semantic Versioning](https://semver.org/). Each story is a GitHub issue 
   into a case are kept as a draft in the tab. Rare filters are folded away, next to a new one by
   date, and admin panels show only to admins. Amounts and percentages follow the reader's
   country (FL-107).
+- Several cases at once: select up to 50 on the dashboard, or name them to
+  `POST /v1/cases/bulk`, and assign them or close them with one undo. Each is changed by itself,
+  so one that is closed already does not stop the others. A short tour of the dashboard is
+  offered once and stays among the commands (FL-108).
 
 ### Delivery
 - Continuous deployment: when CI passes on a push to `main`, `deploy.yml` builds the API

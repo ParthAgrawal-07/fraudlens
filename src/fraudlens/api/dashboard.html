@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>FraudLens · Investigations</title>
-<script>try{document.documentElement.dataset.theme=localStorage.getItem("fraudlens-theme")||""}catch{}</script>
+<script>try{document.documentElement.dataset.theme=localStorage.getItem("fraudlens-theme")||"";document.documentElement.dataset.tour=localStorage.getItem("fraudlens-tour")||"new"}catch{}</script>
 __ASSETS__
 </head>
 <body>
@@ -16,6 +16,10 @@ __ASSETS__
   </div>
 </header>
 <main class="wrap" id="main" tabindex="-1">
+  <div id="welcome" class="panel line">
+    <p>New here? See how an investigation goes, in under a minute.</p>
+    <div class="actions"><button type="button" id="start-tour">Take the tour</button><button type="button" id="skip-tour" class="quiet">No, thanks</button></div>
+  </div>
   <div id="key-field" class="panel" __KEY_HIDDEN__>
     <form id="sign-in">
       <label for="api-key">Analyst API key</label>
@@ -84,9 +88,18 @@ __ASSETS__
         <select id="case-status"><option value="">All</option><option value="open" selected>Open</option><option value="investigating">Investigating</option><option value="closed">Closed</option></select>
       </label>
     </div>
+    <form id="bulk" class="bulk" aria-label="Change the selected cases" hidden>
+      <strong id="picked" role="status"></strong>
+      <label class="inline" data-field>Assign to<input id="bulk-assignee" maxlength="64" data-missing="Name someone." required></label>
+      <button type="submit">Assign</button>
+      <button type="button" data-bulk="fraud" class="danger" data-tip="Closes them and labels their payments as fraud, after 6 seconds to undo">Confirm fraud</button>
+      <button type="button" data-bulk="legitimate" data-tip="Closes them and labels their payments as legitimate, after 6 seconds to undo">Mark legitimate</button>
+      <button type="button" data-bulk="inconclusive" class="quiet" data-tip="Closes them without a label, after 6 seconds to undo">Close, inconclusive</button>
+      <button type="button" id="unpick" class="link">Clear</button>
+    </form>
     <div class="table"><table>
       <caption class="sr-only">Cases, newest first</caption>
-      <thead><tr><th>Case</th><th>Transaction</th><th>Risk</th><th>Status</th><th>Assignee</th><th>Opened</th><th></th></tr></thead>
+      <thead><tr><th><input type="checkbox" id="pick-all" aria-label="Select every case listed"></th><th>Case</th><th>Transaction</th><th>Risk</th><th>Status</th><th>Assignee</th><th>Opened</th><th></th></tr></thead>
       <tbody id="cases"></tbody>
     </table><button type="button" id="cases-more" class="quiet more" hidden>Show older</button></div>
     <div id="detail" class="detail" hidden>

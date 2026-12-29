@@ -847,6 +847,8 @@ def test_colors_stand_out_from_what_they_are_on(browser: Any, open_url: str, sch
 def test_the_dashboard_works_from_the_keyboard(browser: Any, open_url: str) -> None:
     page = browser.new_page()
     _score(page, open_url, 1)
+    # Someone who was here before; a new visitor has the offer of the tour first (FL-108).
+    page.add_init_script("localStorage.setItem('fraudlens-tour', 'done')")
     page.goto(open_url + "/dashboard")
     page.keyboard.press("Tab")
     skip = page.get_by_role("link", name="Skip to the content")
@@ -1080,3 +1082,83 @@ def test_the_admin_panels_show_only_to_admins(browser: Any, make_service: Servic
             sync_api.expect(page.locator("#flags")).to_be_visible(visible=visible)
             assert page.locator(".toast").count() == 0
             page.close()
+
+
+# ---------------------------------------------------------------- FL-108: many cases, the tour
+
+
+def _open_cases(page: Any, numbers: range) -> None:
+    for number in numbers:
+        page.get_by_role("button", name=f"Open case for transaction {number}").click()
+        sync_api.expect(page.locator("#detail-title")).to_contain_text(str(number))
+
+
+@pytest.mark.parametrize("width", [320, 1280])
+def test_many_cases_are_assigned_and_closed_at_once(
+    browser: Any, open_url: str, width: int
+) -> None:
+    page = _dashboard(browser, open_url)
+    _open_cases(page, range(1000, 1003))
+    page.set_viewport_size({"width": width, "height": 900})
+    bulk, rows = page.locator("#bulk"), page.locator("#cases tr")
+    sync_api.expect(bulk).to_be_hidden()
+    page.locator("#cases tr", has_text="1000").get_by_role("checkbox").check()
+    sync_api.expect(page.locator("#picked")).to_have_text("1 selected")
+    assert page.locator("#pick-all").evaluate("box => box.indeterminate")
+    page.check("#pick-all")
+    sync_api.expect(page.locator("#picked")).to_have_text("3 selected")
+    _no_horizontal_scroll(page)
+    bulk.get_by_role("button", name="Assign").click()
+    sync_api.expect(page.locator("#bulk-assignee-error")).to_have_text("Name someone.")
+    page.fill("#bulk-assignee", "bob")
+    page.keyboard.press("Enter")
+    # Assigned cases are under investigation, so they leave the list of open ones.
+    sync_api.expect(page.locator("#cases")).to_contain_text("No open cases")
+    sync_api.expect(bulk).to_be_hidden()
+
+    page.select_option("#case-status", "")
+    sync_api.expect(rows).to_have_count(3)
+    page.check("#pick-all")
+    page.locator("#cases tr", has_text="1002").get_by_role("checkbox").uncheck()
+    bulk.get_by_role("button", name="Confirm fraud").click()
+    sync_api.expect(bulk).to_be_hidden()  # on their way: they cannot be picked now
+    page.get_by_role("button", name="Undo").click()
+    sync_api.expect(page.locator("#picked")).to_have_text("2 selected")
+    bulk.get_by_role("button", name="Confirm fraud").click()
+    _go_ahead(page)
+    sync_api.expect(page.locator("#cases")).to_contain_text("closed (fraud)")
+    assert page.locator("#cases tr", has_text="closed (fraud)").count() == 2
+    assert page.locator("#cases input:disabled").count() == 2
+    page.context.close()
+
+
+@pytest.mark.parametrize("width", [320, 1280])
+def test_the_tour_is_offered_once(browser: Any, open_url: str, width: int) -> None:
+    page = browser.new_context(viewport={"width": width, "height": 700}).new_page()
+    page.goto(open_url + "/dashboard")
+    page.click("#start-tour")
+    tour = page.locator("#tour")
+    sync_api.expect(tour).to_contain_text("1 of 4")  # no key is needed here
+    sync_api.expect(tour).to_be_focused()
+    for step in (2, 3, 4):
+        tour.get_by_role("button", name="Next").click()
+        sync_api.expect(tour).to_contain_text(f"{step} of 4")
+        box = tour.bounding_box()
+        assert box["y"] >= 0
+        assert box["y"] + box["height"] <= 700
+        assert box["x"] + box["width"] <= width
+    tour.get_by_role("button", name="Back").click()
+    page.keyboard.press("ArrowRight")
+    tour.get_by_role("button", name="Done").click()
+    sync_api.expect(tour).to_have_count(0)
+    assert page.locator(".touring").count() == 0
+    page.reload()
+    sync_api.expect(page.locator("#cases")).to_contain_text("No open cases")
+    assert page.locator("#welcome").is_hidden()
+    page.keyboard.press("Control+k")
+    page.keyboard.type("tour")
+    page.keyboard.press("Enter")
+    sync_api.expect(tour).to_be_visible()
+    page.keyboard.press("Escape")
+    sync_api.expect(tour).to_have_count(0)
+    page.context.close()

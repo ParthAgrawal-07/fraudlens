@@ -156,3 +156,40 @@ async def test_without_a_case_store_the_routes_say_so(make_service: ServiceFacto
         response = await client.get("/v1/cases")
         assert response.status_code == 503
         assert (await client.get("/v1/transactions")).status_code == 503  # score log off
+
+
+async def test_many_cases_change_at_once(analyst: httpx.AsyncClient) -> None:
+    """FL-108: each case by itself, one that cannot change does not stop the others."""
+    ids = []
+    for i in range(1, 5):
+        opened = await analyst.post("/v1/cases", json={"transaction_id": i}, headers=_auth("alice"))
+        ids.append(opened.json()["case_id"])
+    closed = {"resolution": "inconclusive"}
+    await analyst.patch(f"/v1/cases/{ids[3]}", json=closed, headers=_auth("alice"))
+
+    body = {"case_ids": [*ids, ids[0], "abc"], "assignee": "bob", "note": "same device"}
+    answer = await analyst.post("/v1/cases/bulk", json=body, headers=_auth("alice"))
+    assert answer.status_code == 200, answer.text
+    assert answer.json()["changed"] == 3
+    found = {r["case_id"]: r for r in answer.json()["results"]}
+    assert len(found) == 5  # the one named twice was changed once
+    assert found[ids[0]]["case"]["assignee"] == "bob"
+    assert len(found[ids[0]]["case"]["notes"]) == 1
+    assert found[ids[3]]["problem"] == "the case is closed"
+    assert found["abc"]["problem"] == "no case abc"
+
+    fraud = {"case_ids": ids[:2], "resolution": "fraud"}
+    answer = await analyst.post("/v1/cases/bulk", json=fraud, headers=_auth("alice"))
+    assert [r["case"]["label_recorded"] for r in answer.json()["results"]] == [True, True]
+    trail = (await analyst.get("/v1/audit?action=label", headers=_auth("ops"))).json()["entries"]
+    assert sorted(e["case_id"] for e in trail) == sorted(ids[:2])
+
+
+async def test_a_bulk_change_is_checked_first(analyst: httpx.AsyncClient) -> None:
+    async def status(body: dict[str, Any], key: str = "alice") -> int:
+        return (await analyst.post("/v1/cases/bulk", json=body, headers=_auth(key))).status_code
+
+    assert await status({"case_ids": [], "note": "x"}) == 422
+    assert await status({"case_ids": ["a"] * 51, "note": "x"}) == 422
+    assert await status({"case_ids": ["a"]}) == 422
+    assert await status({"case_ids": ["a"], "note": "x"}, "payments") == 403
