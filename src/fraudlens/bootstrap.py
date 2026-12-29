@@ -11,6 +11,7 @@ import json
 import logging
 from typing import TYPE_CHECKING
 
+from fraudlens.adapters.aes_text import AesText
 from fraudlens.adapters.onnx_model import OnnxModel, tuned_options
 from fraudlens.adapters.otel_tracing import OtelTracer
 from fraudlens.adapters.redis_audit_log import RedisAuditLog
@@ -43,6 +44,7 @@ from fraudlens.core.ratelimit import (
     TokenBucketLimiter,
 )
 from fraudlens.core.scoring import ScoringService
+from fraudlens.core.seal import Sealer
 from fraudlens.core.serving import ServingBundle
 from fraudlens.core.twostep import TwoStep, parse_secrets
 from fraudlens.core.versioning import file_sha256
@@ -129,6 +131,7 @@ def build_case_store(
         settings.redis_prefix,
         retention_days=settings.audit_retention_days,
         breaker=breaker,
+        cipher=AesText.parse(settings.data_keys.get_secret_value()),
     )
 
 
@@ -142,6 +145,7 @@ def build_audit_log(
         retention_days=settings.audit_retention_days,
         maxlen=settings.audit_maxlen,
         breaker=breaker,
+        sealer=Sealer.parse(settings.audit_keys.get_secret_value()),
     )
 
 
@@ -156,6 +160,7 @@ def build_idempotency_store(
         settings.redis_prefix,
         ttl_s=settings.idempotency_ttl_seconds,
         breaker=breaker,
+        cipher=AesText.parse(settings.data_keys.get_secret_value()),
     )
 
 

@@ -678,6 +678,7 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "brotli" },
+    { name = "cryptography" },
     { name = "fastapi" },
     { name = "numpy" },
     { name = "onnxruntime" },
@@ -728,6 +729,7 @@ train = [
 [package.metadata]
 requires-dist = [
     { name = "brotli", specifier = ">=1.1" },
+    { name = "cryptography", specifier = ">=50.0.2" },
     { name = "fastapi", specifier = ">=0.120" },
     { name = "numpy", specifier = ">=2.2" },
     { name = "onnxruntime", specifier = ">=1.32.0" },

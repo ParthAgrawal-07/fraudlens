@@ -162,6 +162,19 @@ class AuditOut(BaseModel):
     )
 
 
+class AuditCheckOut(BaseModel):
+    enabled: bool = Field(description="False when no audit log is configured.")
+    intact: bool = Field(description="Nothing kept was changed, removed, added or moved.")
+    problem: str | None = Field(default=None, description="The first thing found wrong.")
+    entries: int = 0
+    sealed: int = Field(default=0, description="The others are older than the seals.")
+    keyed: int = Field(default=0, description="Sealed with FRAUDLENS_AUDIT_KEYS.")
+    newest: int | None = Field(default=None, description="The newest entry's number.")
+    seal: str | None = Field(
+        default=None, description="Its seal. Compare it with the one in the logs."
+    )
+
+
 class HealthOut(BaseModel):
     status: str
     build: str | None = None  # FL-79: git commit of the image; left out when unknown
