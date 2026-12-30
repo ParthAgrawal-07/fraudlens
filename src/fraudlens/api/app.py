@@ -45,6 +45,7 @@ from fraudlens.api.middleware import (
 from fraudlens.api.outbox import Records
 from fraudlens.api.problems import problem
 from fraudlens.api.schemas import (
+    AuditCheckOut,
     AuditOut,
     HealthOut,
     LabelIn,
@@ -417,6 +418,27 @@ def _add_audit_route(app: FastAPI, guard: Guard, audit: AuditLog | None) -> None
         )
         return AuditOut(
             enabled=True, entries=[dict(e) for e in page.entries], next_cursor=page.next_cursor
+        )
+
+    @app.get("/v1/audit/check", response_model=AuditCheckOut)
+    def check_audit_trail(
+        _: Principal = Depends(guard.require(Permission.AUDIT)),  # noqa: B008
+    ) -> AuditCheckOut:
+        """Follow the seals of the whole trail to see whether it was tampered with (FL-105)."""
+        if audit is None:
+            return AuditCheckOut(enabled=False, intact=True)
+        found = audit.check()
+        if found.problem:
+            log.error("the audit trail is not intact", extra={"reason": found.problem})
+        return AuditCheckOut(
+            enabled=True,
+            intact=found.problem is None,
+            problem=found.problem,
+            entries=found.entries,
+            sealed=found.sealed,
+            keyed=found.keyed,
+            newest=found.newest.number if found.newest else None,
+            seal=found.newest.seal if found.newest else None,
         )
 
 

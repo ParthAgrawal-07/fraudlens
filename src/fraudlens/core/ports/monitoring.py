@@ -8,6 +8,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+from fraudlens.core.seal import SealCheck
+
 
 class ScoreLog(Protocol):
     def record(self, entry: Mapping[str, Any]) -> None:
@@ -50,6 +52,10 @@ class AuditLog(Protocol):
     def before(self, count: int, cursor: str | None) -> Sequence[tuple[str, Mapping[str, Any]]]:
         """Up to ``count`` entries older than ``cursor`` (None: from the newest), newest
         first, each with its own cursor (FL-88)."""
+        ...
+
+    def check(self) -> SealCheck:
+        """Whether the entries kept are the ones that were written (FL-105)."""
         ...
 
 

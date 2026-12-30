@@ -22,6 +22,7 @@ from fraudlens.core.idempotency import (
     Reservation,
     StoredResponse,
 )
+from fraudlens.core.ports import TextCipher
 
 # KEYS[1] the key; ARGV[1] our token; ARGV[2] the new value ('' deletes); ARGV[3] its TTL.
 _SETTLE_SCRIPT = """
@@ -45,6 +46,7 @@ class RedisIdempotencyStore:
         ttl_s: int = 86_400,
         pending_ttl_s: int = 60,
         breaker: CircuitBreaker | None = None,
+        cipher: TextCipher | None = None,
     ) -> None:
         if ttl_s < 1 or pending_ttl_s < 1:
             raise ValueError("ttl_s and pending_ttl_s must be positive")
@@ -53,6 +55,7 @@ class RedisIdempotencyStore:
         self.ttl_s = ttl_s
         self.pending_ttl_s = pending_ttl_s
         self.breaker = breaker
+        self.cipher = cipher  # FL-105: a kept answer can hold a case's notes
         self._settle = client.register_script(_SETTLE_SCRIPT)
 
     def _name(self, key: str) -> str:
@@ -75,16 +78,22 @@ class RedisIdempotencyStore:
             raise IdempotencyKeyReusedError("this Idempotency-Key was used for another request")
         if "status" not in stored:
             raise IdempotencyInProgressError("the first request with this key is still running")
-        return StoredResponse(int(stored["status"]), str(stored["body"]))
+        body = str(stored["body"])
+        return StoredResponse(
+            int(stored["status"]), self.cipher.open(body, key) if self.cipher else body
+        )
 
     @reachable
     def complete(self, reservation: Reservation, response: StoredResponse) -> None:
+        body = response.body
+        if self.cipher is not None:
+            body = self.cipher.seal(body, reservation.key)
         done = json.dumps(
             {
                 "hash": reservation.request_hash,
                 "token": reservation.token,
                 "status": response.status,
-                "body": response.body,
+                "body": body,
             }
         )
         self._settle(keys=[self._name(reservation.key)], args=[reservation.token, done, self.ttl_s])

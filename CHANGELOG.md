@@ -108,6 +108,10 @@ follow [Semantic Versioning](https://semver.org/). Each story is a GitHub issue 
   dashboard list the devices signed in with a key and sign them out. The admin routes can be
   kept to some networks (`FRAUDLENS_ADMIN_NETWORKS`) and to sessions opened with a code
   (`FRAUDLENS_ADMIN_SECOND_FACTOR`), both off by default (FL-104, ADR-0042).
+- The audit trail is sealed: each entry is linked to the one before, and `GET /v1/audit/check`
+  says whether one was changed, removed or added. `FRAUDLENS_AUDIT_KEYS` keeps the key outside
+  Redis. With `FRAUDLENS_DATA_KEYS` case notes are encrypted in Redis and its backups, off by
+  default (FL-105, ADR-0043).
 
 ### Delivery
 - Continuous deployment: when CI passes on a push to `main`, `deploy.yml` builds the API

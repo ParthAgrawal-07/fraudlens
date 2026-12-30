@@ -5,6 +5,7 @@ Each port is a ``typing.Protocol`` so adapters and test fakes satisfy it structu
 """
 
 from fraudlens.core.ports.cache import Cache
+from fraudlens.core.ports.cipher import TextCipher
 from fraudlens.core.ports.clock import Clock
 from fraudlens.core.ports.data import RawDataDownloader
 from fraudlens.core.ports.metrics import MetricsSink
@@ -37,5 +38,6 @@ __all__ = [
     "ScoreLog",
     "TensorInputs",
     "TensorModel",
+    "TextCipher",
     "Tracer",
 ]

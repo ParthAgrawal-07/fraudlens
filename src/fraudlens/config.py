@@ -126,6 +126,14 @@ class Settings(BaseSettings):
     audit_log_key: str = "fraudlens:v2:audit"
     audit_retention_days: float = Field(default=365.0, gt=0)
     audit_maxlen: int = Field(default=100_000, ge=1)
+    # FL-105 (ADR-0043): keys that seal the audit trail, comma separated, the newest first
+    # (`make audit-key` prints one). Empty still links the entries, but whoever can write to
+    # Redis could then link new ones.
+    audit_keys: SecretStr = SecretStr("")
+    # FL-105: keys that encrypt case notes in Redis and its backups, comma separated, the
+    # newest first (`make data-key` prints one). Empty stores new notes as plain text; notes
+    # already encrypted can then not be read until the key is back.
+    data_keys: SecretStr = SecretStr("")
     score_log_retention_days: float = Field(default=30.0, ge=0)
     # FL-83 (ADR-0029): how long the answer to a request with an Idempotency-Key is kept
     # for retries; 0 ignores the header.

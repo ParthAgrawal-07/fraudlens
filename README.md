@@ -209,6 +209,7 @@ the real-data numbers are still to be filled.
 | [0040](docs/adr/0040-request-cap.md) | A cap on requests worked on at a time |
 | [0041](docs/adr/0041-dead-letters.md) | Log records are tried again, and set aside when refused |
 | [0042](docs/adr/0042-sign-in-and-admin-gate.md) | One sign-in answer, a list of devices, an admin gate |
+| [0043](docs/adr/0043-sealed-audit-trail-and-encrypted-notes.md) | A sealed audit trail and encrypted case notes |
 
 ## Testing strategy
 
@@ -559,6 +560,20 @@ change is in the audit trail.
 curl -X PUT -H "Authorization: Bearer $ADMIN_KEY" -H 'Content-Type: application/json' \
   -d '{"percentage": 10}' https://<host>/v1/flags/direct-explanations
 ```
+
+### Sealed audit trail and encrypted notes
+
+Every audit entry is sealed to the one before it, and `GET /v1/audit/check` tells an admin whether
+one was changed, removed or added ([ADR 0043](docs/adr/0043-sealed-audit-trail-and-encrypted-notes.md)).
+Two secrets make this strong; set them where the other secrets are:
+
+```bash
+make audit-key   # FRAUDLENS_AUDIT_KEYS: nobody can make new seals without it
+make data-key    # FRAUDLENS_DATA_KEYS: case notes are encrypted in Redis and its backups
+```
+
+Keep a copy of the data key: notes encrypted with a lost key cannot be read. To change a key, put
+the new one first and keep the old one after a comma.
 
 ### Redis failover, audit trail and retention
 
