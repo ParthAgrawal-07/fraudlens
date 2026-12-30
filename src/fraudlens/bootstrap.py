@@ -27,7 +27,7 @@ from fraudlens.adapters.redis_score_log import RedisScoreLog
 from fraudlens.adapters.redis_sessions import RedisSessionStore
 from fraudlens.adapters.system_clock import SystemClock
 from fraudlens.config import Settings
-from fraudlens.core.access import FAILURE_BURST, AccessPolicy, KeyRing
+from fraudlens.core.access import FAILURE_BURST, AccessPolicy, KeyRing, Role, parse_networks
 from fraudlens.core.batching import MicroBatcher
 from fraudlens.core.breaker import CircuitBreaker
 from fraudlens.core.demo import demo_transactions
@@ -431,6 +431,8 @@ def build_access_policy(settings: Settings) -> AccessPolicy:
         client_ip_header=settings.client_ip_header,
         trusted_proxy_hops=settings.trusted_proxy_hops,
         public_metrics=settings.public_metrics,
+        admin_networks=parse_networks(settings.admin_networks),
+        admin_second_factor=settings.admin_second_factor,
     )
 
 
@@ -439,6 +441,13 @@ def build_two_step(
 ) -> TwoStep | None:
     """FL-94: the keys that need a one-time code, or None when there are none."""
     codes = parse_secrets(settings.totp_secrets.get_secret_value())
+    admins = {key.key_id for key in access.keyring.keys if key.role is Role.ADMIN}
+    if access.admin_second_factor and not (access.required and admins & codes.keys()):
+        # Refused at start, so the version before keeps running and nobody is locked out.
+        raise ValueError(
+            "FRAUDLENS_ADMIN_SECOND_FACTOR needs FRAUDLENS_AUTH_REQUIRED and an admin key "
+            "with an entry in FRAUDLENS_TOTP_SECRETS"
+        )
     if not codes:
         return None
     if not access.required:

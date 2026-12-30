@@ -61,6 +61,63 @@ function headers() {
 const needsKey = () => !el("key-field").hidden && !session() &&
   (!el("api-key").value.trim() || !el("code-field").hidden);
 
+/** Who the key or session is, as the API last said (FL-104); null until it has. */
+let me = null;
+
+/** The admin panels show to who may use them; the API checks every request all the same. */
+function drawMe() {
+  for (const id of ["flags", "errors"]) el(id).hidden = !me?.permissions.includes("configure");
+}
+
+async function whoAmI() {
+  if (needsKey()) { me = null; drawMe(); return false; }
+  try {
+    me = await api("/v1/me", {}, newest("me"));
+  } catch { me = null; }
+  drawMe();
+  return Boolean(me);
+}
+
+async function loadDevices() {
+  const list = el("device-list");
+  let data;
+  try {
+    data = await api("/v1/sessions");
+  } catch (error) {
+    list.replaceChildren(message("This did not load", error.message + " ", button("Try again", loadDevices)));
+    return;
+  }
+  list.replaceChildren(...data.sessions.map(device));
+  if (data.sessions.length > 1) {
+    list.append(button("Sign out all other devices", async () => {
+      try {
+        const {ended} = await api("/v1/sessions/end-others", {method: "POST"});
+        toast(plural(ended, "device") + " signed out");
+        loadDevices();
+      } catch { /* the toast explains it */ }
+    }, "quiet"));
+  }
+}
+
+function device(s) {
+  const node = document.createElement("div");
+  node.className = "fault";
+  const head = document.createElement("div");
+  head.className = "line";
+  head.append(text("strong", s.device));
+  if (s.current) head.append(text("span", "This device", "pill"));
+  else head.append(button("Sign out", async () => {
+    try {
+      await api("/v1/sessions/" + s.id, {method: "DELETE"});
+      toast(s.device + " signed out");
+      loadDevices();
+    } catch { /* the toast explains it */ }
+  }, "link", "Sign out " + s.device + " from " + s.client));
+  node.append(head, text("span", s.client + " · signed in " + fmtTime(s.opened_at) + " · last used "
+    + fmtTime(s.last_seen_at) + " · ends " + fmtTime(s.ends_at), "small"));
+  return node;
+}
+
 function drawSignIn() {
   const open = session();
   el("sign-in").hidden = Boolean(open);
@@ -83,7 +140,7 @@ function askForCode(over) {
 }
 
 async function signIn() {
-  if (el("code-field").hidden) { refresh(); return; }
+  if (el("code-field").hidden) { tryKey(); return; }
   fieldError(el("code"), /^[0-9]{6}$/.test(el("code").value) ? "" : el("code").dataset.format);
   if (el("code").hasAttribute("aria-invalid")) { el("code").focus(); return; }
   const button = el("sign-in").querySelector("button");
@@ -94,6 +151,7 @@ async function signIn() {
     sessionStorage.removeItem(KEY);
     el("api-key").value = "";
     el("code-field").hidden = true;
+    fieldError(el("api-key"), "");
     drawSignIn();
     refresh();
   } catch { /* said at the field or in a toast */ } finally {
@@ -131,14 +189,19 @@ async function api(path, options = {}, newer = null) {
   if (newer?.aborted) throw newer.reason;
   if (response.status === 401 || response.status === 403) {
     const slug = (data?.type || "").split("/").pop();
-    if (slug === "second-factor-required" || slug === "session-over") {
-      if (!needsKey()) askForCode(slug === "session-over");
+    if (slug === "key-or-code" || slug === "session-over") {
+      if (!needsKey()) {
+        askForCode(slug === "session-over");
+        // One answer for both, so a copied key does not learn that it is right (FL-104).
+        if (slug === "key-or-code") fieldError(el("api-key"), "This key is not valid, or it also needs the code below.");
+      }
       throw new Error(slug);
     }
-    if (slug === "wrong-code") {
-      fieldError(el("code"), "This code is wrong or was already used. Enter the one the app shows now.");
+    if (slug === "sign-in-failed") {
+      fieldError(el("code"), data.detail);
       throw new Error(slug);
     }
+    if (slug.startsWith("admin-")) fail(data.detail);
     const right = response.status === 401 ? "This key is not valid." : "This key may not do that. Use an analyst or admin key.";
     if (!el("key-field").hidden) fieldError(el("api-key"), right);
     fail(right);
@@ -666,7 +729,7 @@ async function goBackTo(place) {
   }
   for (const [id, value] of place.fields) el(id).value = value;
   for (const id of place.open) el(id).open = true;
-  await Promise.all([loadTrends(), ...[results, cases].map(list => list.load(false, place.lists[list.id].rows || 50))]);
+  await Promise.all([whoAmI(), loadTrends(), ...[results, cases].map(list => list.load(false, place.lists[list.id].rows || 50))]);
   if (cases.body.hasAttribute("data-ready")) {
     for (const list of [results, cases]) scroller(list).scrollTop = place.lists[list.id].top;
     if (place.case_id && !current) {
@@ -680,6 +743,8 @@ async function goBackTo(place) {
 addEventListener("pagehide", savePlace);
 
 // ---------------------------------------------------------------- events
+
+el("devices").addEventListener("toggle", () => { if (el("devices").open) loadDevices(); });
 
 el("flags").addEventListener("toggle", () => { if (el("flags").open) loadFlags(); });
 
@@ -706,13 +771,19 @@ setUpForm(el("case-form"));
 el("case-form").addEventListener("input", () => fieldError(el("c-note"), ""));
 el("api-key").value = sessionStorage.getItem(KEY) || "";
 el("api-key").addEventListener("input", () => fieldError(el("api-key"), ""));
-el("api-key").addEventListener("change", () => { el("code-field").hidden = true; refresh(); });
+el("api-key").addEventListener("change", () => { el("code-field").hidden = true; tryKey(); });
 el("code").addEventListener("input", () => fieldError(el("code"), ""));
 el("sign-in").addEventListener("submit", e => { e.preventDefault(); signIn(); });
 el("sign-out").addEventListener("click", signOut);
 drawSignIn();
 
-function refresh() {
+/** One question with a new key before the others, so a wrong one counts as one wrong try. */
+async function tryKey() {
+  if (needsKey() || await whoAmI()) refresh(true);
+}
+
+function refresh(known = false) {
+  if (!known) whoAmI();
   loadTrends();
   results.load();
   cases.load();

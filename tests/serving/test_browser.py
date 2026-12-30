@@ -670,13 +670,17 @@ def test_signing_in_with_a_key_and_a_code(browser: Any, two_step_url: tuple[str,
     sync_api.expect(page.locator("#code-error")).to_contain_text("6 digits")
     page.fill("#code", "000000")
     page.get_by_role("button", name="Sign in").click()
-    sync_api.expect(page.locator("#code-error")).to_contain_text("wrong")
+    sync_api.expect(page.locator("#code-error")).to_contain_text("key or the code is not right")
     page.fill("#code", code_at(secret, int(time.time() // 30)))
     page.keyboard.press("Enter")
     sync_api.expect(page.locator("#signed-in-as")).to_contain_text("ops (admin)")
     sync_api.expect(page.locator("#cases")).to_contain_text("No open cases")
     kept = page.evaluate("JSON.stringify(sessionStorage)")
     assert KEY not in kept
+
+    page.get_by_text("Signed-in devices").click()  # FL-104
+    sync_api.expect(page.locator("#device-list")).to_contain_text("Chrome on")
+    sync_api.expect(page.locator("#device-list")).to_contain_text("This device")
 
     page.goto(url + "/")  # the session also scores, in this tab
     page.click("#submit")

@@ -208,6 +208,7 @@ the real-data numbers are still to be filled.
 | [0039](docs/adr/0039-content-security-policy.md) | A security policy for every page, and HTTPS only |
 | [0040](docs/adr/0040-request-cap.md) | A cap on requests worked on at a time |
 | [0041](docs/adr/0041-dead-letters.md) | Log records are tried again, and set aside when refused |
+| [0042](docs/adr/0042-sign-in-and-admin-gate.md) | One sign-in answer, a list of devices, an admin gate |
 
 ## Testing strategy
 
@@ -481,6 +482,16 @@ export FRAUDLENS_TOTP_SECRETS="alice:<secret>"   # a secret: set it where the ke
 curl -s localhost:8000/v1/sessions -H "authorization: Bearer $KEY" \
   -H 'content-type: application/json' -d '{"code": "123456"}'   # -> {"token": "fls_...", ...}
 ```
+
+`GET /v1/sessions` lists the devices signed in with a key, and the dashboard can sign any of them
+out ([ADR 0042](docs/adr/0042-sign-in-and-admin-gate.md)). A failed sign-in never says whether the
+key or the code was wrong. Two settings add a gate before the admin routes (audit trail, errors,
+dead letters, flags); both are off until you set them:
+
+| Setting | Effect |
+|---|---|
+| `FRAUDLENS_ADMIN_NETWORKS="203.0.113.7, 10.0.0.0/8"` | Only these addresses reach them. Behind a proxy it needs `FRAUDLENS_TRUST_PROXY_HEADERS=true`. |
+| `FRAUDLENS_ADMIN_SECOND_FACTOR=true` | They need a session opened with a code, not a key alone. |
 
 ### Chargeback webhooks
 

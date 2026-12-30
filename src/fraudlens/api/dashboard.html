@@ -26,7 +26,13 @@ __ASSETS__
         <div class="code" data-field><input id="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" placeholder="123456" data-format="Enter the 6 digits the app shows."><button type="submit">Sign in</button></div>
       </div>
     </form>
-    <div id="signed-in" class="line" hidden><p id="signed-in-as"></p><button type="button" id="sign-out" class="quiet">Sign out</button></div>
+    <div id="signed-in" hidden>
+      <div class="line"><p id="signed-in-as"></p><button type="button" id="sign-out" class="quiet">Sign out</button></div>
+      <details id="devices">
+        <summary>Signed-in devices</summary>
+        <div id="device-list" aria-live="polite"></div>
+      </details>
+    </div>
   </div>
   <section class="panel" aria-labelledby="trends-title">
     <div class="line">
@@ -93,13 +99,13 @@ __ASSETS__
     </div>
   </section>
 
-  <details class="panel" id="flags">
+  <details class="panel" id="flags" hidden>
     <summary><h2>Feature flags</h2><span class="small">For admins</span></summary>
     <p class="small">Turn a feature on or off without a deploy. A change works within five seconds and is in the audit trail.</p>
     <div id="flag-list" aria-live="polite"></div>
   </details>
 
-  <details class="panel" id="errors">
+  <details class="panel" id="errors" hidden>
     <summary><h2>Errors in FraudLens</h2><span class="small">For admins</span></summary>
     <p class="small">What the API and these pages did not expect, the same error counted once. An error you mark as fixed comes back if it happens again.</p>
     <div id="error-list" aria-live="polite"></div>
