@@ -233,15 +233,18 @@ class Guard:
             ) from error
         self._spend("key:webhook")
 
-    def _resume(self, token: str) -> Principal:
+    def _resume(self, token: str, address: str) -> Principal:
         principal = self.two_step.resume(token) if self.two_step else None
         if principal is None:
+            self.failures.hit(address)
             raise AccessDeniedError(
                 401,
                 "session-over",
                 "Unauthorized",
                 "The session is over. Sign in again with the key and a new code.",
                 {"WWW-Authenticate": 'Bearer realm="fraudlens", error="invalid_token"'},
+                audited=True,
+                client=address,
             )
         return principal
 
@@ -271,7 +274,7 @@ class Guard:
                 {"WWW-Authenticate": 'Bearer realm="fraudlens"'},
             )
         if presented.startswith(SESSION_PREFIX) and not opening:
-            return self._resume(presented)
+            return self._resume(presented, address)
         principal = self.policy.keyring.authenticate(presented)
         if principal is None:
             self.failures.hit(address)
@@ -318,9 +321,12 @@ class Guard:
 
 
 def session_token(request: Request) -> str | None:
-    """The session a request was sent with, or None when it came with a key or nothing."""
+    """Return the session credential, following the same header precedence as Guard."""
     scheme, _, token = request.headers.get("authorization", "").partition(" ")
-    return token if scheme.lower() == "bearer" and token.startswith(SESSION_PREFIX) else None
+    # Guard uses a nonempty Bearer credential before falling back to X-API-Key.
+    if scheme.lower() != "bearer" or not token:
+        token = request.headers.get("x-api-key", "")
+    return token if token.startswith(SESSION_PREFIX) else None
 
 
 _BROWSERS = (("Edg", "Edge"), ("OPR/", "Opera"), ("Firefox/", "Firefox"), ("Chrome/", "Chrome"))
