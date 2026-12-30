@@ -22,7 +22,7 @@ dependencies = [
     "pydantic>=2.10",
     "pydantic-settings>=2.10",
     "redis>=8.2.1",
-    "uvicorn[standard]>=0.38",
+    "uvicorn[standard]>=0.58.0",
 ]
 
 [dependency-groups]
