@@ -8,13 +8,19 @@ a case as fraud or legitimate records the transaction's label, so it also needs 
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import replace
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from pydantic import BaseModel, Field, StrictInt
 
+from fraudlens.api.case_changes import (
+    CaseChanges,
+    CaseUpdateIn,
+    add_bulk_route,
+    may_resolve,
+    scoring,
+)
 from fraudlens.api.idempotency import IdempotencyKey, Idempotent
 from fraudlens.api.refresh import OnceCache
 from fraudlens.api.security import Guard
@@ -24,14 +30,11 @@ from fraudlens.core.cases import (
     CaseStatus,
     CaseStore,
     Filters,
-    Resolution,
     index_lookup,
     matches,
     open_case,
     trends,
-    update_case,
 )
-from fraudlens.core.features import UnknownTransactionError
 from fraudlens.core.paging import Read, read_page
 from fraudlens.core.ports import ScoreLog
 from fraudlens.core.scoring import ScoringService
@@ -42,13 +45,6 @@ MAX_SCAN = 50_000
 
 class CaseIn(BaseModel):
     transaction_id: StrictInt = Field(ge=0)
-    note: str | None = Field(default=None, max_length=MAX_NOTE)
-
-
-class CaseUpdateIn(BaseModel):
-    status: Literal["open", "investigating", "closed"] | None = None
-    assignee: str | None = Field(default=None, min_length=1, max_length=64)
-    resolution: Literal["fraud", "legitimate", "inconclusive"] | None = None
     note: str | None = Field(default=None, max_length=MAX_NOTE)
 
 
@@ -75,13 +71,6 @@ class TrendsOut(BaseModel):
     hours: int
     bucket_minutes: int
     buckets: list[dict[str, Any]]
-
-
-def _service(request: Request) -> ScoringService:
-    service: ScoringService | None = request.app.state.service
-    if service is None:
-        raise HTTPException(503, "the model is not loaded yet")
-    return service
 
 
 def _score_log(service: ScoringService) -> ScoreLog:
@@ -120,6 +109,8 @@ def add_investigation_routes(
             raise HTTPException(503, "case management is not configured")
         return cases
 
+    changes = CaseChanges(store, audit_record)
+
     @app.get("/v1/transactions", response_model=TransactionsOut, tags=["investigation"])
     def transactions(
         request: Request,
@@ -140,7 +131,7 @@ def add_investigation_routes(
         ``next_cursor`` to search further back with (FL-88)."""
         filters = Filters(transaction_id, user_key, device_key, decision, min_probability, since)
         page = read_page(
-            _reader(_score_log(_service(request)), filters),
+            _reader(_score_log(scoring(request)), filters),
             lambda entry: matches(entry, filters),
             limit=limit,
             scan=scan,
@@ -162,7 +153,7 @@ def add_investigation_routes(
         _: Principal = Depends(investigate),  # noqa: B008
     ) -> TrendsOut:
         """Decisions and mean fraud probability per time bucket (FL-75)."""
-        service = _service(request)
+        service = scoring(request)
         score_log = _score_log(service)
 
         def compute() -> str:
@@ -190,7 +181,7 @@ def add_investigation_routes(
         """Open a case on a scored transaction; 409 if it already has an open one."""
 
         def work() -> dict[str, Any]:
-            service = _service(request)
+            service = scoring(request)
             wanted = Filters(transaction_id=body.transaction_id)
             found = (
                 read_page(
@@ -255,57 +246,13 @@ def add_investigation_routes(
         """Assign, comment, or resolve. Resolving as fraud or legitimate records the label
         (analyst feedback); the first label of a transaction wins."""
 
-        def work() -> dict[str, Any]:
-            service = _service(request)
-            resolution = Resolution(body.resolution) if body.resolution else None
-            if resolution in (Resolution.FRAUD, Resolution.LEGITIMATE) and not principal.may(
-                Permission.LABEL
-            ):
-                raise HTTPException(403, f"the key {principal.key_id!r} may not label")
-            now = service.clock.now()
-            case = update_case(
-                store().get(case_id),
-                by=principal.key_id,
-                now=now,
-                status=CaseStatus(body.status) if body.status else None,
-                assignee=body.assignee,
-                resolution=resolution,
-                note=body.note,
-            )
-            recorded: bool | None = None
-            if resolution in (Resolution.FRAUD, Resolution.LEGITIMATE):
-                is_fraud = resolution is Resolution.FRAUD
-                try:
-                    recorded = service.label(case.transaction_id, is_fraud, labelled_at=now)
-                except UnknownTransactionError:
-                    recorded = False  # past the label window: the case still closes
-                audit_record(
-                    {
-                        "action": "label",
-                        "actor": principal.key_id,
-                        "source": "case",
-                        "case_id": case.case_id,
-                        "transaction_id": case.transaction_id,
-                        "is_fraud": is_fraud,
-                        "labelled_at": now.isoformat(),
-                        "recorded": recorded,
-                        "request_id": request.state.request_id,
-                    }
-                )
-            if recorded is not None:
-                case = replace(case, label_recorded=recorded)
-            store().save(case)
-            audit_record(
-                {
-                    "action": "case_updated",
-                    "actor": principal.key_id,
-                    "case_id": case.case_id,
-                    "transaction_id": case.transaction_id,
-                    "status": case.status.value,
-                    "resolution": case.resolution.value if case.resolution else None,
-                    "request_id": request.state.request_id,
-                }
-            )
-            return case.to_dict()
+        may_resolve(body.resolution, principal)
+        return once.run(
+            idempotency_key,
+            request,
+            principal,
+            body,
+            lambda: changes.apply(case_id, body, request, principal),
+        )
 
-        return once.run(idempotency_key, request, principal, body, work)
+    add_bulk_route(app, investigate, changes, once)

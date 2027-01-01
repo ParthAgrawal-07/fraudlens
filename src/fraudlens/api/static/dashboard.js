@@ -286,6 +286,7 @@ class List {
     for (const item of this.items.slice(from)) this.body.append(this.row(item));
     if (!this.items.length) this.say(this.none(this));
     this.more.hidden = !this.cursor;
+    if (this.id === "cases") drawPicked();
   }
 
   /** `count` rows, or the next page after those shown. */
@@ -326,6 +327,7 @@ class List {
 
   reset() {
     this.items = [];
+    if (this.id === "cases") { el("bulk").hidden = true; el("pick-all").disabled = true; }
     this.cursor = null;
     this.body.removeAttribute("data-ready");
     busy(this.body, false);
@@ -390,12 +392,19 @@ function clearFilters() {
   }});
 }
 
-const cases = new List("cases", 7, {
+const cases = new List("cases", 8, {
   path: page => { saveLink(); return "/v1/cases?" + query({status: el("case-status").value, ...page}); },
   rows: data => data.cases,
   row: saved => {
     const c = withUnsaved(saved);
     const row = document.createElement("tr");
+    const pick = document.createElement("input");
+    pick.type = "checkbox";
+    pick.value = c.case_id;
+    pick.checked = picked.has(c.case_id);
+    pick.disabled = c.status === "closed" || resolving.has(c.case_id);
+    pick.setAttribute("aria-label", "Select case " + c.case_id);
+    row.insertCell().append(pick);
     const action = document.createElement("td");
     action.append(button("View", () => goToCase(saved), "link", "View case " + c.case_id));
     row.append(text("td", c.case_id), text("td", c.transaction_id), text("td", fmtPct(c.fraud_probability)),
@@ -410,6 +419,77 @@ const cases = new List("cases", 7, {
         : "Open one from a transaction above.");
   }
 });
+
+// ---------------------------------------------------------------- many cases at once (FL-108)
+
+const picked = new Set();
+const MOST = 50;  // what one request changes
+
+/** Show how many are picked. A case that is no longer listed or open is not picked either. */
+function drawPicked() {
+  const boxes = [...el("cases").querySelectorAll("input")];
+  const can = new Set(boxes.filter(box => !box.disabled).map(box => box.value));
+  for (const id of picked) if (!can.has(id)) picked.delete(id);
+  el("bulk").hidden = !picked.size;
+  el("picked").textContent = picked.size ? picked.size + " selected" : "";
+  const all = el("pick-all");
+  all.disabled = !can.size;
+  all.checked = can.size > 0 && picked.size >= Math.min(can.size, MOST);
+  all.indeterminate = picked.size > 0 && !all.checked;
+}
+
+function pick(boxes, on) {
+  for (const box of boxes) {
+    if (box.disabled) continue;
+    if (on && picked.size >= MOST && !picked.has(box.value)) {
+      toast("At most " + MOST + " cases at a time.", {id: "most"});
+      box.checked = false;
+      break;
+    }
+    picked[on ? "add" : "delete"](box.value);
+    box.checked = on;
+  }
+  drawPicked();
+}
+
+async function changePicked(body, done) {
+  const ids = [...picked];
+  const resolution = body.resolution;
+  if (resolution) {
+    for (const id of ids) resolving.add(id);
+    redrawCases();
+    if (!await undoable(plural(ids.length, "case") + (ids.length === 1 ? " closes as " : " close as ") + resolution)) {
+      for (const id of ids) { resolving.delete(id); picked.add(id); }
+      redrawCases();
+      plainStatus("Undone. The cases stay open");
+      return;
+    }
+  }
+  await saves;
+  try {
+    const {results: answers, changed} = await change("POST", "/v1/cases/bulk", {...body, case_ids: ids});
+    const refused = answers.filter(answer => answer.problem);
+    if (changed) toast(plural(changed, "case") + " " + done);
+    if (refused.length) {
+      toast(plural(refused.length, "case") + " not changed: " + refused[0].problem, {id: "error", error: true});
+    }
+    for (const {case: c} of answers) {
+      if (!c) continue;
+      if (resolution) keepDraft(c.case_id, null);
+      if (current?.case_id === c.case_id) showCase(c);
+      place(c);
+    }
+    picked.clear();
+  } catch { /* the error banner explains it */ } finally {
+    for (const id of ids) resolving.delete(id);
+    redrawCases();
+  }
+}
+
+function redrawCases() {
+  cases.draw();
+  if (current) drawCase();
+}
 
 // ---------------------------------------------------------------- risk trend
 
@@ -883,6 +963,10 @@ addCommands(
     ([name, status]) => ({name, hint: "Cases", run: () => choose("case-status", status, () => cases.load())})),
   ...[["6 hours", "6"], ["24 hours", "24"], ["7 days", "168"]].map(
     ([span, hours]) => ({name: "Risk trend of " + span, hint: "Trend", run: () => choose("hours", hours, loadTrends)})),
+  {name: "Select every case listed", hint: "Cases", when: () => !el("pick-all").disabled, run: () => {
+    pick(el("cases").querySelectorAll("input"), true);
+    goTo("cases-panel");
+  }},
   {name: "Copy a link to this view", run: copyLink},
   {name: "Feature flags", hint: "Admin", when: admin, run: () => goTo("flags")},
   {name: "Errors in FraudLens", hint: "Admin", when: admin, run: () => goTo("errors")},
@@ -923,6 +1007,19 @@ el("case-form").addEventListener("submit", e => { e.preventDefault(); save(); })
 for (const node of document.querySelectorAll("[data-resolve]")) {
   node.addEventListener("click", () => resolve(node.dataset.resolve));
 }
+el("cases").addEventListener("change", ({target}) => pick([target], target.checked));
+el("pick-all").addEventListener("change", ({target}) => pick(el("cases").querySelectorAll("input"), target.checked));
+el("unpick").addEventListener("click", () => { pick(el("cases").querySelectorAll("input"), false); el("pick-all").focus(); });
+el("bulk").addEventListener("submit", e => {
+  e.preventDefault();
+  if (!check(el("bulk"))) return;
+  const assignee = el("bulk-assignee").value.trim();
+  if (assignee) changePicked({assignee}, "assigned to " + assignee);
+});
+for (const node of document.querySelectorAll("[data-bulk]")) {
+  node.addEventListener("click", () => changePicked({resolution: node.dataset.bulk}, "closed"));
+}
+setUpForm(el("bulk"));
 setUpForm(el("sign-in"));
 setUpForm(el("search"));
 setUpForm(el("case-form"));

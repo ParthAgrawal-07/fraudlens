@@ -519,7 +519,8 @@ Open `/dashboard` for the risk trend, transaction search (by transaction, user, 
 decision and minimum risk) and cases ([ADR 0026](docs/adr/0026-analyst-cases-and-feedback.md)).
 An analyst opens a case on a scored payment, assigns it, adds notes and resolves it.
 Search runs once typing pauses. A note shows at once and is taken back if the server refuses
-it; a resolution shows only when the server has recorded it.
+it; a resolution shows only when the server has recorded it. Up to 50 selected cases can be
+assigned or closed at once (`POST /v1/cases/bulk`).
 A reload or the back button returns to the same filters, rows, open case and scroll position, kept
 in that tab until you sign out.
 Resolving as fraud or legitimate records the payment's label, so the verdict feeds the

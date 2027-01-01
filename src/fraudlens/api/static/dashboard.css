@@ -104,3 +104,20 @@ td.empty>div{position:sticky;left:0;width:min(100%,94vw - 50px);text-align:cente
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 @media (max-width:640px){.panel{padding:var(--space-4)}nav{gap:var(--space-3)}}
+
+/* Many cases at once, and the tour (FL-108). */
+input[type=checkbox]{width:18px;height:18px;margin:0;padding:0;cursor:pointer}
+input[type=checkbox]:disabled{cursor:default;opacity:.4}
+.bulk{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:var(--space-2) var(--space-3);flex-wrap:wrap;margin-bottom:var(--space-3);
+  padding:var(--space-2) var(--space-3);border-radius:var(--round);background:var(--sunken)}
+.bulk strong{min-width:6em;font-size:14px}
+.bulk input{width:11em;margin:0}
+/* Known before the first paint, so showing it moves nothing. */
+:root:not([data-tour=new]) #welcome{display:none}
+#welcome p{font-size:15px;color:var(--ink)}
+#tour{position:fixed;z-index:4;width:min(340px,calc(100vw - 16px));padding:var(--space-4);border:1px solid var(--edge);border-radius:var(--round-panel);
+  background:var(--surface);box-shadow:0 16px 44px #0a12264d}
+#tour:focus{outline:none}
+#tour p{margin:var(--space-1) 0 var(--space-3);font-size:14px}
+#tour .close{position:absolute;top:8px;right:10px;padding:2px 8px;font-size:18px;line-height:1.2}
+.touring{outline:3px solid var(--focus);outline-offset:3px}
