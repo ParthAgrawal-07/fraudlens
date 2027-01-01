@@ -28,7 +28,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v7
         with:
           python-version: "3.12"
@@ -57,7 +57,7 @@ jobs:
               print(f"{total - failed - int(suite.get('skipped'))} passed, {failed} failed, "
                     f"{suite.get('skipped')} skipped in {float(suite.get('time')):.0f} s")
           PY
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: nightly-skew
@@ -76,7 +76,7 @@ jobs:
         options: >-
           --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 3s --health-retries 10
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v7
         with:
           python-version: "3.12"
@@ -99,7 +99,7 @@ jobs:
               if [ -f "$f" ]; then cat "$f"; echo ""; else echo "Missing: $f"; echo ""; fi
             done
           } >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: nightly-retrain-smoke
@@ -120,7 +120,7 @@ jobs:
         options: >-
           --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 3s --health-retries 10
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v7
         with:
           python-version: "3.12"
@@ -156,7 +156,7 @@ jobs:
             echo "Container memory after the run: $(docker stats --no-stream --format '{{.MemUsage}}' api 2>/dev/null || echo unknown)"
           } >> "$GITHUB_STEP_SUMMARY"
           docker logs api > build/nightly/api.log 2>&1 || true
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: nightly-load
