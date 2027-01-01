@@ -45,13 +45,13 @@ jobs:
         options: >-
           --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 3s --health-retries 10
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           ref: ${{ env.TAG }}
 
       # The deploy scripts come from this workflow's own commit, so an older tag can be
       # shipped again with them (FL-79).
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           path: .deploy
           sparse-checkout: scripts/deploy
@@ -70,7 +70,7 @@ jobs:
       - name: Smoke test (open and with auth on), size and memory
         run: .deploy/scripts/deploy/smoke_image.sh "$IMAGE:$TAG" build/bundle
 
-      - uses: docker/login-action@v3
+      - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
