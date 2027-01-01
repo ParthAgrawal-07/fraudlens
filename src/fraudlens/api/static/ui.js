@@ -31,6 +31,14 @@ function setUpTheme() {
   show();
 }
 
+// ---------------------------------------------------------------- amounts, by the reader's country
+
+/** Amounts are US dollars, written the way the reader's language and country write them. */
+const usd = new Intl.NumberFormat([], {style: "currency", currency: "USD"});
+/** A share between 0 and 1 as a percentage. */
+const share = (value, digits = 1) => new Intl.NumberFormat([], {style: "percent",
+  minimumFractionDigits: digits, maximumFractionDigits: digits}).format(value);
+
 // ---------------------------------------------------------------- requests
 
 /** Resolves after `ms`, or at once when `signal` aborts. */

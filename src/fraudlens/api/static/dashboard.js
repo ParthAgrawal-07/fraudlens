@@ -1,7 +1,7 @@
 "use strict";
 const el = id => document.getElementById(id);
 const plainStatus = words => { el("status").textContent = words; };
-const fmtPct = p => p == null ? "n/a" : (100 * p).toFixed(1) + "%";
+const fmtPct = p => p == null ? "n/a" : share(p);
 const fmtTime = s => s ? new Date(s).toLocaleString([], {dateStyle:"short", timeStyle:"short"}) : "";
 const plural = (n, word) => n.toLocaleString() + " " + word + (n === 1 ? "" : "s");
 let current = null;       // the open case, as the server last told it
@@ -66,7 +66,10 @@ let me = null;
 
 /** The admin panels show to who may use them; the API checks every request all the same. */
 function drawMe() {
-  for (const id of ["flags", "errors"]) el(id).hidden = !me?.permissions.includes("configure");
+  for (const [id, load] of Object.entries(PANELS)) {
+    el(id).hidden = !admin();
+    if (admin() && el(id).open) load();  // opened by a link or a reload
+  }
 }
 
 async function whoAmI() {
@@ -164,7 +167,9 @@ async function signOut() {
   await api("/v1/sessions", {method: "DELETE"}).catch(() => null);
   sessionStorage.removeItem(SESSION);
   sessionStorage.removeItem(PLACE);
+  sessionStorage.removeItem(DRAFTS);
   keepPlace = false;
+  history.replaceState(null, "", location.pathname);
   location.reload();  // nothing of what was loaded stays on the page
 }
 
@@ -336,11 +341,20 @@ const filters = () => ({
   user_key: el("f-user").value.trim(),
   device_key: el("f-device").value.trim(),
   decision: el("f-decision").value,
-  min_probability: Number(el("f-min").value) ? el("f-min").value : ""
+  min_probability: Number(el("f-min").value) ? el("f-min").value : "",
+  since: el("f-since").value ? new Date(el("f-since").value).toISOString() : ""
 });
 
+/** Say how many of the folded filters are in use, so a short list is no surprise. */
+function countMore() {
+  const {device_key, min_probability, since} = filters();
+  const used = [device_key, min_probability, since].filter(Boolean).length;
+  el("more-count").textContent = used;
+  el("more-count").hidden = !used;
+}
+
 const results = new List("results", 8, {
-  path: page => "/v1/transactions?" + query({...filters(), ...page}),
+  path: page => { countMore(); saveLink(); return "/v1/transactions?" + query({...filters(), ...page}); },
   rows: data => data.entries,
   row: e => {
     const row = document.createElement("tr");
@@ -350,7 +364,7 @@ const results = new List("results", 8, {
     action.append(button("Open case", event => openCase(e.transaction_id, event.currentTarget), "link",
       "Open case for transaction " + e.transaction_id));
     row.append(text("td", fmtTime(e.event_time)), text("td", e.transaction_id), text("td", e.user_key || ""),
-      text("td", e.amount == null ? "" : "$" + Number(e.amount).toFixed(2)), text("td", fmtPct(e.fraud_probability)),
+      text("td", e.amount == null ? "" : usd.format(e.amount)), text("td", fmtPct(e.fraud_probability)),
       decision, text("td", e.top_reasons || ""), action);
     return row;
   },
@@ -377,7 +391,7 @@ function clearFilters() {
 }
 
 const cases = new List("cases", 7, {
-  path: page => "/v1/cases?" + query({status: el("case-status").value, ...page}),
+  path: page => { saveLink(); return "/v1/cases?" + query({status: el("case-status").value, ...page}); },
   rows: data => data.cases,
   row: saved => {
     const c = withUnsaved(saved);
@@ -412,6 +426,7 @@ async function loadTrends() {
   }
   busy(totals, true);
   busy(svg, true);
+  saveLink();
   const hours = Number(el("hours").value);
   let data;
   try {
@@ -500,9 +515,25 @@ function showCase(c) {
   fieldError(el("c-note"), "");
   current = c;
   el("detail").hidden = false;
-  el("c-note").value = "";
-  el("c-assignee").value = withUnsaved(c).assignee || "";
+  const draft = c.status === "closed" ? null : drafts()[c.case_id];
+  el("c-note").value = draft?.note || "";
+  el("c-assignee").value = draft?.assignee || withUnsaved(c).assignee || "";
+  el("draft").hidden = !draft;
+  saveLink();
   drawCase();
+}
+
+// ---------------------------------------------------------------- drafts (FL-107)
+
+const DRAFTS = "fraudlens-drafts";
+/** What was typed into cases and not saved yet. In this tab only: notes can name people. */
+const drafts = () => JSON.parse(sessionStorage.getItem(DRAFTS) || "{}");
+
+function keepDraft(case_id, draft) {
+  const all = drafts();
+  if (draft?.note || draft?.assignee) all[case_id] = draft;
+  else delete all[case_id];
+  sessionStorage.setItem(DRAFTS, JSON.stringify(all));
 }
 
 function drawCase() {
@@ -544,6 +575,8 @@ function save() {
   const case_id = current.case_id;
   const mine = {...body, case_id, at: new Date().toISOString()};
   unsaved.push(mine);
+  keepDraft(case_id, null);
+  el("draft").hidden = true;
   el("c-note").value = "";
   drawCase();
   cases.draw();
@@ -557,8 +590,11 @@ function save() {
     unsaved.splice(unsaved.indexOf(mine), 1);
     const open = current.case_id === case_id;
     if (saved && open) current = saved;
-    if (!saved && open && body.note) {
-      el("c-note").value = [body.note, el("c-note").value].filter(Boolean).join("\n");
+    if (!saved && body.note) {  // back in its box, or in the draft of a case left since
+      const newer = open ? el("c-note").value : drafts()[case_id]?.note;
+      const note = [body.note, newer].filter(Boolean).join("\n");
+      if (open) el("c-note").value = note;
+      keepDraft(case_id, {...drafts()[case_id], note});
     }
     if (open) drawCase();
     if (saved) place(saved);
@@ -590,6 +626,7 @@ async function resolve(resolution) {
   const body = {...(current.case_id === case_id ? typed() : along), resolution};
   try {
     const closed = await change("PATCH", "/v1/cases/" + case_id, body);
+    keepDraft(case_id, null);
     toast("Case " + case_id + " closed" + (closed.label_recorded ? " and its label recorded" : ""));
     const open = current.case_id === case_id;
     if (open) current = closed;
@@ -658,7 +695,7 @@ async function loadFlags() {
 }
 
 const STEPS = [0, 1, 5, 10, 25, 50, 75, 100];
-const share = p => p === 0 ? "Off" : p === 100 ? "On" : "On for " + p + "% of cards";
+const onFor = p => p === 0 ? "Off" : p === 100 ? "On" : "On for " + p + "% of cards";
 
 function flagRow(flag) {
   const node = document.createElement("div");
@@ -670,7 +707,7 @@ function flagRow(flag) {
   choice.id = label.htmlFor = "flag-" + flag.name;
   const steps = flag.gradual ? STEPS : [0, 100];
   for (const p of [...new Set([...steps, flag.percentage])].sort((a, b) => a - b)) {
-    choice.add(new Option(share(p), p, false, p === flag.percentage));
+    choice.add(new Option(onFor(p), p, false, p === flag.percentage));
   }
   /** Turn it and draw what the server answers, or put the choice back. */
   const turn = async (method, body, undo) => {
@@ -681,7 +718,7 @@ function flagRow(flag) {
       node.replaceWith(row);
       const back = flag.changed_by
         ? () => row.turn("PUT", {percentage: flag.percentage}) : () => row.turn("DELETE");
-      toast(flag.name + ": " + share(next.percentage), {id: "flag", undo: undo ? back : null});
+      toast(flag.name + ": " + onFor(next.percentage), {id: "flag", undo: undo ? back : null});
     } catch { /* the toast explains it */
       choice.value = flag.percentage;
       choice.disabled = false;
@@ -691,7 +728,7 @@ function flagRow(flag) {
   choice.addEventListener("change", () => turn("PUT", {percentage: Number(choice.value)}, true));
   head.append(label, choice);
   const by = flag.changed_by
-    ? " Changed by " + flag.changed_by + ", " + fmtTime(flag.changed_at) + ". Default: " + share(flag.default) + ". " : "";
+    ? " Changed by " + flag.changed_by + ", " + fmtTime(flag.changed_at) + ". Default: " + onFor(flag.default) + ". " : "";
   const about = text("span", flag.description + by, "small");
   if (by) about.append(button("Back to the default", () => turn("DELETE", null, true)));
   node.append(head, about);
@@ -701,7 +738,7 @@ function flagRow(flag) {
 // ---------------------------------------------------------------- the place (FL-103)
 
 const PLACE = "fraudlens-place";
-const KEPT = ["hours", "f-txn", "f-user", "f-device", "f-decision", "f-min", "case-status"];
+const KEPT = ["hours", "f-txn", "f-user", "f-device", "f-decision", "f-min", "f-since", "case-status"];
 let keepPlace = true;
 const scroller = list => list.body.closest(".table");
 
@@ -711,7 +748,7 @@ function savePlace() {
   const lists = [results, cases].map(list => [list.id, {rows: list.items.length, top: scroller(list).scrollTop}]);
   sessionStorage.setItem(PLACE, JSON.stringify({
     fields: KEPT.map(id => [id, el(id).value]), lists: Object.fromEntries(lists),
-    open: ["flags", "errors"].filter(id => el(id).open), case_id: current?.case_id, top: scrollY
+    open: ["flags", "errors", "more-filters"].filter(id => el(id).open), case_id: current?.case_id, top: scrollY
   }));
 }
 
@@ -732,6 +769,7 @@ async function goBackTo(place) {
   await Promise.all([whoAmI(), loadTrends(), ...[results, cases].map(list => list.load(false, place.lists[list.id].rows || 50))]);
   if (cases.body.hasAttribute("data-ready")) {
     for (const list of [results, cases]) scroller(list).scrollTop = place.lists[list.id].top;
+    countMore();
     if (place.case_id && !current) {
       const c = await api("/v1/cases/" + place.case_id).catch(() => null);
       if (c && !current) showCase(c);
@@ -742,13 +780,133 @@ async function goBackTo(place) {
 }
 addEventListener("pagehide", savePlace);
 
+// ---------------------------------------------------------------- links (FL-107)
+
+/** The name in the link of each field that says what is on the screen. */
+const LINKED = {hours: "hours", txn: "f-txn", user: "f-user", device: "f-device", decision: "f-decision",
+  risk: "f-min", since: "f-since", status: "case-status"};
+const PANELS = {flags: loadFlags, errors: loadErrors};
+/** A moment as a datetime-local field wants it, in the reader's own time. */
+const inField = date => new Date(date - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+let linkedCase = null;  // from the link, until there is a key to ask for it with
+
+/**
+ * Keep the address a link to what is on the screen. It is after the #, which browsers do not
+ * send, so no user or device key ends up in a server's log.
+ */
+function saveLink() {
+  const parts = new URLSearchParams();
+  for (const [name, id] of Object.entries(LINKED)) {
+    const field = el(id);
+    const usual = field.tagName === "SELECT" ? [...field.options].find(o => o.defaultSelected)?.value ?? "" : field.defaultValue;
+    if (field.value !== usual) parts.set(name, name === "since" ? new Date(field.value).toISOString() : field.value);
+  }
+  const case_id = current?.case_id || linkedCase;
+  if (case_id) parts.set("case", case_id);
+  const open = Object.keys(PANELS).filter(id => el(id).open);
+  if (open.length) parts.set("open", open.join(" "));
+  const hash = parts.size ? "#" + parts : "";
+  if (hash !== location.hash) history.replaceState(null, "", hash || location.pathname + location.search);
+}
+
+/** Put what the address says into the fields; false when it says nothing. */
+function readLink() {
+  const parts = new URLSearchParams(location.hash.slice(1));
+  if (![...parts.keys()].some(name => name in LINKED || name === "case" || name === "open")) return false;
+  el("search").reset();
+  for (const [name, id] of Object.entries(LINKED)) {
+    const field = el(id);
+    const moment = name === "since" && new Date(parts.get(name));
+    if (parts.has(name)) field.value = !moment ? parts.get(name) : isNaN(moment) ? "" : inField(moment);
+    else if (field.tagName === "SELECT") field.value = ([...field.options].find(o => o.defaultSelected) || field.options[0]).value;
+    if (field.selectedIndex === -1) field.selectedIndex = 0;  // a value it does not have
+  }
+  if (["device", "risk", "since"].some(name => parts.has(name))) el("more-filters").open = true;
+  for (const id of Object.keys(PANELS)) el(id).open = (parts.get("open") || "").split(" ").includes(id);
+  linkedCase = /^[0-9a-f]{12}$/.test(parts.get("case") || "") ? parts.get("case") : null;
+  return true;
+}
+
+async function openLinked() {
+  if (!linkedCase || needsKey()) return;
+  const wanted = linkedCase;
+  const c = await api("/v1/cases/" + wanted).catch(() => null);
+  if (linkedCase !== wanted) return;
+  linkedCase = null;
+  if (c) goToCase(c);
+  else saveLink();
+}
+
+async function copyLink() {
+  saveLink();
+  try {
+    await navigator.clipboard.writeText(location.href);
+    toast("Link copied. Whoever opens it needs a key of their own.");
+  } catch { toast("The browser did not allow copying. The link is in the address bar.", {error: true}); }
+}
+
+addEventListener("hashchange", () => { if (readLink()) { current = null; el("detail").hidden = true; refresh(); } });
+
+// ---------------------------------------------------------------- commands (FL-107)
+
+const admin = () => Boolean(me?.permissions.includes("configure"));
+
+function goTo(id) {
+  const node = el(id);
+  if (node.tagName === "DETAILS") node.open = true;
+  node.scrollIntoView({block: "start"});
+  (node.querySelector("summary, input, select") || node).focus({preventScroll: true});
+}
+
+function choose(id, value, load) {
+  el(id).value = value;
+  load();
+  goTo(el(id).closest("section").id);
+}
+
+async function checkTrail() {
+  try {
+    const trail = await api("/v1/audit/check");
+    if (!trail.enabled) toast("There is no audit trail here.");
+    else if (trail.intact) toast("The audit trail is intact. Entries checked: " + trail.sealed.toLocaleString() + ".");
+    else toast("The audit trail is not intact: " + trail.problem + ".", {error: true});
+  } catch { /* the toast explains it */ }
+}
+
+const findPayments = decision => () => choose("f-decision", decision, () => results.load());
+addCommands(
+  {name: "Search transactions", run: () => goTo("search-panel")},
+  {name: "Show payments to review", hint: "Filter", run: findPayments("review")},
+  {name: "Show blocked payments", hint: "Filter", run: findPayments("block")},
+  {name: "Clear the filters", when: () => Object.values(filters()).some(Boolean), run: clearFilters},
+  ...[["Open cases", "open"], ["Cases under investigation", "investigating"], ["Closed cases", "closed"]].map(
+    ([name, status]) => ({name, hint: "Cases", run: () => choose("case-status", status, () => cases.load())})),
+  ...[["6 hours", "6"], ["24 hours", "24"], ["7 days", "168"]].map(
+    ([span, hours]) => ({name: "Risk trend of " + span, hint: "Trend", run: () => choose("hours", hours, loadTrends)})),
+  {name: "Copy a link to this view", run: copyLink},
+  {name: "Feature flags", hint: "Admin", when: admin, run: () => goTo("flags")},
+  {name: "Errors in FraudLens", hint: "Admin", when: admin, run: () => goTo("errors")},
+  {name: "Check the audit trail", hint: "Admin", when: admin, run: checkTrail},
+  {name: "Signed-in devices", when: session, run: () => goTo("devices")},
+  {name: "Sign out", when: session, run: signOut},
+  {name: "Score a payment", hint: "Page", run: () => { location.href = "/"; }},
+  {name: "Open the API docs", hint: "Page", run: () => { location.href = "/docs"; }},
+);
+typedCommands.push(
+  typed => /^\d{1,19}$/.test(typed) && {name: "Find transaction " + typed, run: () => {
+    el("search").reset();
+    choose("f-txn", typed, () => results.load());
+  }},
+  typed => /^[0-9a-f]{12}$/.test(typed) && {name: "Open case " + typed, run: () => { linkedCase = typed; openLinked(); }},
+);
+
 // ---------------------------------------------------------------- events
 
 el("devices").addEventListener("toggle", () => { if (el("devices").open) loadDevices(); });
 
-el("flags").addEventListener("toggle", () => { if (el("flags").open) loadFlags(); });
-
-el("errors").addEventListener("toggle", () => { if (el("errors").open) loadErrors(); });
+for (const [id, load] of Object.entries(PANELS)) {
+  el(id).addEventListener("toggle", () => { saveLink(); if (el(id).open && admin()) load(); });
+}
 
 let typing = 0;
 /** Search once typing pauses, not on every key. */
@@ -768,7 +926,17 @@ for (const node of document.querySelectorAll("[data-resolve]")) {
 setUpForm(el("sign-in"));
 setUpForm(el("search"));
 setUpForm(el("case-form"));
-el("case-form").addEventListener("input", () => fieldError(el("c-note"), ""));
+el("case-form").addEventListener("input", () => {
+  fieldError(el("c-note"), "");
+  keepDraft(current.case_id, typed());
+});
+el("drop-draft").addEventListener("click", () => {
+  keepDraft(current.case_id, null);
+  showCase(current);
+  el("c-note").focus();
+});
+el("copy-case").addEventListener("click", copyLink);
+el("zone").textContent = "Times are in your time zone, " + Intl.DateTimeFormat().resolvedOptions().timeZone + ".";
 el("api-key").value = sessionStorage.getItem(KEY) || "";
 el("api-key").addEventListener("input", () => fieldError(el("api-key"), ""));
 el("api-key").addEventListener("change", () => { el("code-field").hidden = true; tryKey(); });
@@ -787,7 +955,11 @@ function refresh(known = false) {
   loadTrends();
   results.load();
   cases.load();
+  openLinked();
 }
 const before = lastPlace();
 if (before) goBackTo(before);
-else refresh();
+else {
+  readLink();
+  refresh();
+}

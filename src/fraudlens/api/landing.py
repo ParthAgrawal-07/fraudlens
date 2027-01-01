@@ -7,6 +7,7 @@ from fraudlens.api.assets import asset_tags
 from fraudlens.core.demo import DEMO_CUSTOMERS
 
 _PAGE = (Path(__file__).parent / "landing.html").read_text(encoding="utf-8")
+_FILES = ("ui.css", "landing.css", "ui.js", "commands.js", "landing.js")
 
 
 def landing_page(
@@ -21,7 +22,8 @@ def landing_page(
     message = "Synthetic history was seeded." if seeded else "Demo history may be empty."
     return (
         _PAGE.replace(
-            "__ASSETS__", asset_tags("ui.css", "landing.css", "ui.js", "landing.js", cdn=cdn)
+            "__ASSETS__",
+            asset_tags(*_FILES, cdn=cdn),
         )
         .replace("__OPTIONS__", options)
         .replace("__SEED__", message)

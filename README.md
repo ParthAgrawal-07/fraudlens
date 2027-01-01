@@ -529,6 +529,9 @@ API routes: `GET /v1/transactions`, `GET /v1/trends`, `POST /v1/cases`, `GET /v1
 `GET /v1/cases/{id}` and `PATCH /v1/cases/{id}`. Lists return `next_cursor`; send it back
 as `cursor` for the next page.
 
+Ctrl+K (⌘K on a Mac) lists what the page can do; a transaction's number typed there finds it. The
+address is always a link to the view, with everything after the `#`, where only the browser sees it.
+
 ### Error tracking
 
 Errors that the API or its pages did not expect are kept for 30 days, the same error counted

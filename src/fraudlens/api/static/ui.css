@@ -28,10 +28,10 @@ button:where(:active:not(:disabled)){filter:brightness(.88)}
 .skip:not(:focus){clip-path:inset(50%)}
 main:focus{outline:none}
 
-#theme{display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;padding:0;
+.icon{display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;padding:0;
   background:none;border:1px solid var(--edge);border-radius:var(--round);color:var(--ink);flex:none}
-#theme:hover{background:var(--sunken)}
-#theme svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.85;stroke-linecap:round;stroke-linejoin:round}
+.icon:hover{background:var(--sunken)}
+.icon svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.85;stroke-linecap:round;stroke-linejoin:round}
 #theme[aria-pressed=true] .moon,#theme[aria-pressed=false] .sun{display:none}
 
 [aria-invalid=true]{border-color:var(--bad)!important;outline-color:var(--bad)}
@@ -60,3 +60,19 @@ main:focus{outline:none}
 @keyframes toast{from{opacity:0;transform:translateY(8px)}}
 @keyframes left{to{transform:scaleX(0)}}
 @media (prefers-reduced-motion:reduce){.toast{animation:none}}
+
+/* A tip on a button, and the palette (FL-107). Both are in the top layer. */
+#tip{position:fixed;inset:auto;margin:0;padding:5px 10px;max-width:min(280px,90vw);border:0;border-radius:var(--round-small);
+  background:light-dark(#142039,#e6ebf7);color:light-dark(#fff,#142039);font-size:13px;line-height:1.4;pointer-events:none}
+#palette{width:min(560px,94vw);margin:12vh auto auto;padding:0;border:1px solid var(--edge);border-radius:var(--round-panel);
+  background:var(--surface);color:var(--ink);box-shadow:0 24px 60px #0a122659;overflow:hidden}
+#palette::backdrop{background:#0a122666}
+#palette input{display:block;width:100%;height:auto;margin:0;padding:var(--space-4) var(--space-5);border:0;border-bottom:1px solid var(--edge);border-radius:0;
+  background:none;color:inherit;font:inherit;font-size:16px;outline:none}
+#palette ul{list-style:none;margin:0;padding:var(--space-2);max-height:min(380px,55vh);overflow:auto}
+#palette li{display:flex;justify-content:space-between;gap:var(--space-3);margin:0;padding:var(--space-2) var(--space-3);border-radius:var(--round);
+  color:inherit;font-size:14px;cursor:pointer}
+#palette li::before{content:none}
+#palette li span{color:var(--muted);font-size:13px}
+#palette [aria-selected=true]{background:var(--quiet)}
+#palette p{margin:0;padding:var(--space-3) var(--space-5) var(--space-4);color:var(--muted);font-size:14px}

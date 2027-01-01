@@ -1,7 +1,6 @@
 "use strict";
 const el = id => document.getElementById(id);
 const selection = id => el(id).selectedOptions[0];
-const usd = new Intl.NumberFormat("en-US", {style: "currency", currency: "USD"});
 const decisions = {
   approve: "Approve payment",
   review: "Send for manual review",
@@ -97,9 +96,9 @@ function remember(values) {
 }
 
 function percent(probability) {
-  if (probability > 0 && probability < 0.0001) return "<0.01%";
-  if (probability < 1 && probability > 0.9999) return ">99.99%";
-  return (probability * 100).toFixed(2) + "%";
+  if (probability > 0 && probability < 0.0001) return "<" + share(0.0001, 2);
+  if (probability < 1 && probability > 0.9999) return ">" + share(0.9999, 2);
+  return share(probability, 2);
 }
 
 function showScore(data, body, elapsed) {
@@ -226,5 +225,12 @@ el("score").addEventListener("submit", async event => {
 });
 selectUser();
 readiness();
+addCommands(
+  {name: "Score this payment", run: () => el("score").requestSubmit()},
+  {name: "Change the amount", run: () => el("amount").select()},
+  {name: "Reset the form", run: () => el("reset").click()},
+  {name: "Open the dashboard", hint: "Trends, search and cases", run: () => { location.href = "/dashboard"; }},
+  {name: "Open the API docs", run: () => { location.href = "/docs"; }},
+);
 
 el("api-key").value = sessionStorage.getItem("fraudlens-key") || "";
