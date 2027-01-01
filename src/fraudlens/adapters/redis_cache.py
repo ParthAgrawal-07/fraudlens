@@ -44,6 +44,16 @@ class RedisCache:
         except FeatureStoreUnavailableError:
             log.warning("cache write failed", exc_info=True)
 
+    def claim(self, key: str, ttl_s: int) -> bool:
+        try:
+            return self._claim(key, ttl_s)
+        except FeatureStoreUnavailableError:
+            return True
+
+    @reachable
+    def _claim(self, key: str, ttl_s: int) -> bool:
+        return bool(self.client.set(f"{self.prefix}:cache:{key}", "1", nx=True, ex=ttl_s))
+
     @reachable
     def _get(self, key: str) -> str | None:
         return cast("str | None", self.client.get(f"{self.prefix}:cache:{key}"))

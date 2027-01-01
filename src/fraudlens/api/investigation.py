@@ -8,7 +8,7 @@ a case as fraud or legitimate records the transaction's label, so it also needs 
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
@@ -16,6 +16,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from pydantic import BaseModel, Field, StrictInt
 
 from fraudlens.api.idempotency import IdempotencyKey, Idempotent
+from fraudlens.api.refresh import OnceCache
 from fraudlens.api.security import Guard
 from fraudlens.core.access import Permission, Principal
 from fraudlens.core.cases import (
@@ -32,7 +33,7 @@ from fraudlens.core.cases import (
 )
 from fraudlens.core.features import UnknownTransactionError
 from fraudlens.core.paging import Read, read_page
-from fraudlens.core.ports import Cache, ScoreLog
+from fraudlens.core.ports import ScoreLog
 from fraudlens.core.scoring import ScoringService
 
 #: The most score-log entries one request reads (newest first).
@@ -103,25 +104,6 @@ def _reader(score_log: ScoreLog, filters: Filters) -> Read:
     return read
 
 
-@dataclass(frozen=True, slots=True)
-class TrendsCache:
-    """FL-88: trends read up to 50,000 entries, so the same view is worked out at most once
-    per ``ttl_s`` seconds, whichever instance answers."""
-
-    store: Cache | None = None
-    ttl_s: int = 0
-
-    def get(self, key: str, compute: Callable[[], TrendsOut]) -> TrendsOut:
-        if self.store is None or self.ttl_s < 1:
-            return compute()
-        stored = self.store.get(key)
-        if stored is not None:
-            return TrendsOut.model_validate_json(stored)
-        fresh = compute()
-        self.store.set(key, fresh.model_dump_json(), self.ttl_s)
-        return fresh
-
-
 def add_investigation_routes(
     app: FastAPI,
     guard: Guard,
@@ -129,7 +111,7 @@ def add_investigation_routes(
     audit_record: Callable[[dict[str, Any]], None],
     once: Idempotent,
     *,
-    trends_cache: TrendsCache = TrendsCache(),
+    trends_cache: OnceCache,
 ) -> None:
     investigate = guard.require(Permission.INVESTIGATE)
 
@@ -183,7 +165,7 @@ def add_investigation_routes(
         service = _service(request)
         score_log = _score_log(service)
 
-        def compute() -> TrendsOut:
+        def compute() -> str:
             buckets = trends(
                 score_log.recent(scan),
                 now=service.clock.now(),
@@ -192,9 +174,11 @@ def add_investigation_routes(
             )
             return TrendsOut(
                 hours=hours, bucket_minutes=bucket_minutes, buckets=[b.__dict__ for b in buckets]
-            )
+            ).model_dump_json()
 
-        return trends_cache.get(f"trends:{hours}:{bucket_minutes}:{scan}", compute)
+        # A name of its own per format: the version before this one kept another.
+        text = trends_cache.get(f"trends2:{hours}:{bucket_minutes}:{scan}", compute)
+        return TrendsOut.model_validate_json(text)
 
     @app.post("/v1/cases", status_code=201, tags=["investigation"])
     def create_case(

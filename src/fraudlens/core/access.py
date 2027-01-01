@@ -100,8 +100,12 @@ class ApiKey:
     key_id: str
     role: Role
     sha256: str
+    #: FL-106: this key's own requests a minute; None is the limit every other key has.
+    per_minute: float | None = None
 
     def __post_init__(self) -> None:
+        if self.per_minute is not None and not 0 < self.per_minute < float("inf"):
+            raise ValueError(f"key {self.key_id!r}: its requests a minute must be positive")
         if not KEY_ID.fullmatch(self.key_id):
             msg = f"key id {self.key_id!r} must be 1-32 lower-case letters, digits, - or _"
             raise ValueError(msg)
@@ -133,24 +137,29 @@ class KeyRing:
 
     @classmethod
     def parse(cls, spec: str) -> KeyRing:
-        """Read ``id:role:sha256`` entries separated by commas or new lines."""
+        """Read ``id:role:sha256`` entries separated by commas or new lines. A fourth part
+        is the key's own requests a minute (FL-106)."""
         keys: list[ApiKey] = []
         for raw in re.split(r"[,\n]", spec):
             entry = raw.strip()
             if not entry:
                 continue
             parts = entry.split(":")
-            if len(parts) != 3:
-                msg = "each API key entry must be id:role:sha256"
+            if len(parts) not in (3, 4):
+                msg = "each API key entry must be id:role:sha256 or id:role:sha256:per-minute"
                 raise ValueError(msg)
-            key_id, role, digest = (p.strip() for p in parts)
+            key_id, role, digest, *own = (p.strip() for p in parts)
+            try:
+                per_minute = float(own[0]) if own else None
+            except ValueError:
+                raise ValueError(f"key {key_id!r}: requests a minute must be a number") from None
             try:
                 parsed_role = Role(role.lower())
             except ValueError:
                 known = ", ".join(r.value for r in Role)
                 msg = f"key {key_id!r}: unknown role {role!r}; known: {known}"
                 raise ValueError(msg) from None
-            keys.append(ApiKey(key_id, parsed_role, digest.lower()))
+            keys.append(ApiKey(key_id, parsed_role, digest.lower(), per_minute))
         return cls(tuple(keys))
 
     def __len__(self) -> int:
@@ -208,6 +217,16 @@ class AccessPolicy:
             raise ValueError("rate limits must be positive (rate_per_minute 0 turns it off)")
         if self.trusted_proxy_hops < 1:
             raise ValueError("trusted_proxy_hops must be at least 1")
+
+    def own_limits(self) -> dict[str, tuple[float, int]]:
+        """Requests a minute and burst of the keys with a limit of their own (FL-106). The
+        burst grows and shrinks with the limit."""
+        shared = self.rate_per_minute or 600.0
+        return {
+            key.key_id: (key.per_minute, max(1, round(self.burst * key.per_minute / shared)))
+            for key in self.keyring.keys
+            if key.per_minute is not None
+        }
 
     def admits_admin(self, address: str) -> bool:
         """Whether the admin routes answer to ``address``."""

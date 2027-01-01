@@ -112,6 +112,10 @@ follow [Semantic Versioning](https://semver.org/). Each story is a GitHub issue 
   says whether one was changed, removed or added. `FRAUDLENS_AUDIT_KEYS` keeps the key outside
   Redis. With `FRAUDLENS_DATA_KEYS` case notes are encrypted in Redis and its backups, off by
   default (FL-105, ADR-0043).
+- Payments first: the dashboard and the admins get at most 12 of the 40 threads
+  (`FRAUDLENS_DASHBOARD_REQUESTS`), so slow trends cannot hold up a score. One caller refreshes a
+  stale trend while the others get the last one. An API key can have its own rate limit, as a
+  fourth part of its entry (FL-106, ADR-0044).
 
 ### Delivery
 - Continuous deployment: when CI passes on a push to `main`, `deploy.yml` builds the API

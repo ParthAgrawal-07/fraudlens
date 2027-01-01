@@ -75,7 +75,8 @@ class Settings(BaseSettings):
     batch_queue: int = Field(default=256, ge=1)
     batch_timeout_seconds: float = Field(default=2.0, gt=0)
     # FL-72 (ADR-0023): API keys and rate limits. api_keys holds id:role:sha256 entries
-    # (comma separated), hashes only: `make api-key` prints a new key and its entry. With
+    # (comma separated), hashes only: `make api-key` prints a new key and its entry. A fourth
+    # part, id:role:sha256:1200, is that key's own requests a minute (FL-106). With
     # auth_required off every caller is anonymous, as in local development.
     auth_required: bool = False
     api_keys: str = ""
@@ -115,6 +116,9 @@ class Settings(BaseSettings):
     # FL-100 (ADR-0040): the most requests one API process works on at a time; more get 503
     # with Retry-After at once instead of waiting for the timeout. 0 sets no limit.
     max_concurrent_requests: int = Field(default=100, ge=0)
+    # FL-106 (ADR-0044): how many of those may be the dashboard's and the admins'; more of them
+    # wait a moment, so a payment always finds a free thread. 0 lets them use every one.
+    dashboard_requests: int = Field(default=12, ge=0, le=40)
     # FL-73 (ADR-0024): Redis resilience. Connection failures are retried with backoff;
     # after breaker_failures failures in a row the feature store circuit opens for
     # breaker_reset_seconds and requests fail fast with 503.

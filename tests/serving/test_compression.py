@@ -159,7 +159,8 @@ async def test_trends_are_worked_out_once_per_window(
     redis = fakeredis.FakeRedis(server=server, decode_responses=True)
     first = (await client.get("/v1/trends?hours=1&bucket_minutes=30")).json()
     assert sum(b["total"] for b in first["buckets"]) == SCORES
-    assert 0 < redis.ttl("t:cache:trends:1:30:50000") <= 15
+    # Fresh for 15 seconds, and kept four times as long to have one during a refresh (FL-106).
+    assert 0 < redis.ttl("t:cache:trends2:1:30:50000") <= 60
     redis.delete("scores")
     assert (await client.get("/v1/trends?hours=1&bucket_minutes=30")).json() == first
     other = (await client.get("/v1/trends?hours=2&bucket_minutes=30")).json()  # another view

@@ -210,6 +210,7 @@ the real-data numbers are still to be filled.
 | [0041](docs/adr/0041-dead-letters.md) | Log records are tried again, and set aside when refused |
 | [0042](docs/adr/0042-sign-in-and-admin-gate.md) | One sign-in answer, a list of devices, an admin gate |
 | [0043](docs/adr/0043-sealed-audit-trail-and-encrypted-notes.md) | A sealed audit trail and encrypted case notes |
+| [0044](docs/adr/0044-payments-first.md) | Payments first, one refresh at a time, limits per key |
 
 ## Testing strategy
 
@@ -466,7 +467,8 @@ Without a valid key the API answers 401; with a key whose role lacks the permiss
 403. Each key (or client address, when authentication is off) may send 600 requests a
 minute with bursts of 60 (`FRAUDLENS_RATE_LIMIT_PER_MINUTE`, `FRAUDLENS_RATE_LIMIT_BURST`;
 0 turns the limit off), then gets 429 with `Retry-After`. The limits are counted in Redis for
-all instances together. Repeated invalid keys from one
+all instances together. A key can have a limit of its own: a fourth part of its entry,
+`payments:scorer:<sha256>:6000`, is its requests a minute. Repeated invalid keys from one
 address also get 429. Bodies over 64 KiB get 413.
 
 Every page says which scripts may run on it, and every answer asks browsers to use HTTPS only
