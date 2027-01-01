@@ -199,3 +199,30 @@ def test_markdown_names_the_verdict_and_each_column() -> None:
     assert "DRIFT on key features" in text
     assert "| amount | yes | ks |" in text
     assert "RECALL BELOW 50%" in text
+
+
+def test_categorical_psi_keeps_missing_separate_from_rare_categories() -> None:
+    assert categorical_psi(["a"] * 90 + ["b"] * 10, ["a"] * 90 + [None] * 10, top=1) > 0.2
+
+
+@pytest.mark.parametrize(
+    ("reference", "current"),
+    [
+        (["<missing>"] * 100, [None] * 100),
+        (["<other>"] * 100, ["unseen"] * 100),
+    ],
+)
+def test_categorical_psi_does_not_confuse_literal_categories_with_bins(
+    reference: list[str], current: list[str | None]
+) -> None:
+    assert categorical_psi(reference, current) > 1.0
+
+
+def test_categorical_drift_alert_detects_missing_values_outside_top_categories() -> None:
+    ref = pl.DataFrame({"card4": ["visa"] * 90 + ["amex"] * 10})
+    cur = pl.DataFrame({"card4": ["visa"] * 90 + [None] * 10})
+    config = DriftConfig(key_features=("card4",), top_categories=1)
+    report = detect_drift(ref, cur, numeric=[], categorical=["card4"], config=config)
+    assert report.alert
+    (card4,) = report.columns
+    assert card4.current_missing == pytest.approx(0.1)

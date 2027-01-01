@@ -49,8 +49,6 @@ DISCRETE_MAX_VALUES = 10
 #: Quantile bins for the PSI of a continuous column.
 PSI_BINS = 10
 _EPS = 1e-4  # floor for empty PSI bins
-MISSING = "<missing>"
-OTHER = "<other>"
 
 
 @dataclass(frozen=True)
@@ -200,19 +198,22 @@ def numeric_psi(reference: npt.ArrayLike, current: npt.ArrayLike, bins: int = PS
 
 def categorical_psi(reference: Sequence[object], current: Sequence[object], top: int = 20) -> float:
     """PSI over the ``top`` most common reference categories, the rest and missing."""
-    ref = [MISSING if v is None else str(v) for v in reference]
-    cur = [MISSING if v is None else str(v) for v in current]
+    ref = [None if v is None else str(v) for v in reference]
+    cur = [None if v is None else str(v) for v in current]
     counts: dict[str, int] = {}
     for value in ref:
-        counts[value] = counts.get(value, 0) + 1
+        if value is not None:
+            counts[value] = counts.get(value, 0) + 1
     kept = sorted(counts, key=lambda k: (-counts[k], k))[:top]
-    bins = [*kept, OTHER]
-    index = {b: i for i, b in enumerate(bins)}
+    index = {value: i for i, value in enumerate(kept)}
+    # Reserve both bins regardless of what the reference contains. Numeric positions
+    # cannot collide with literal category strings such as "<missing>" or "<other>".
+    other, missing = len(kept), len(kept) + 1
 
-    def shares(values: list[str]) -> npt.NDArray[np.float64]:
-        out = np.zeros(len(bins))
+    def shares(values: list[str | None]) -> npt.NDArray[np.float64]:
+        out = np.zeros(len(kept) + 2)
         for value in values:
-            out[index.get(value, index[OTHER])] += 1
+            out[missing if value is None else index.get(value, other)] += 1
         return out / max(len(values), 1)
 
     return psi(shares(ref), shares(cur))
